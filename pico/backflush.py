@@ -1,6 +1,7 @@
 import utime
 import asyncio
 from machine import Pin
+from relayguard import pump_then_solenoid_off
 
 async def run_backflush(brew_data, thermostat):
     
@@ -75,8 +76,7 @@ async def run_backflush(brew_data, thermostat):
             RELAY_PUMP.value(1)
             RELAY_SOLENOID.value(1)
             await asyncio.sleep_ms(200)
-            RELAY_PUMP.value(0)
-            RELAY_SOLENOID.value(0)
+            pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
             await asyncio.sleep_ms(300)
     
     # ────────────────────────────────────────────────
@@ -101,7 +101,7 @@ async def run_backflush(brew_data, thermostat):
                 print("  WARNING: Pulse timeout")
                 break
 
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         
         # Management between pulses
         pause_timer_start = utime.ticks_ms()
@@ -193,7 +193,6 @@ async def run_backflush(brew_data, thermostat):
     await wait_for_next(3)
     
 
-    RELAY_PUMP.value(0)
-    RELAY_SOLENOID.value(0)
+    pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
     turn_off_all_leds()
     print("=== BACKFLUSH COMPLETE ===")

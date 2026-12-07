@@ -173,6 +173,7 @@ class BrewData:
         self.last_brew_ms               = self.startup_ms
         self.last_activity_ms           = utime.ticks_ms() if _clock_given else 0
         self.shot_peak_pressure         = 0.0
+        self.shot_peak_armed            = True    # run_shot: False kunnes jaannospaine purettu (_vent_end)
         self.pre_heat_time      = 0
         self.boiler_temperature = 0
         self.brew_pressure      = 8

@@ -360,3 +360,22 @@ class GuardedRelay:
 
     def off(self):
         self.value(0)
+
+
+# Solenoidi sulkeutuu vasta pumpun jalkeen (kayttaja 7.12.2026): kun pumppu ja solenoidi suljetaan
+# yhta aikaa, pumpun viimeinen isku (nollaylitys-SSR katkaisee vasta seuraavassa nollakohdassa,
+# <= 10 ms) jaisi suljettuun piiriin paineeksi. Odotus on blokkaava, jotta se toimii myos finally-
+# lohkossa peruutetussa tehtavassa. pump_off_ms = pumpun aiempi sammutushetki: odotetaan vain loppu.
+PUMP_SOLENOID_LAG_MS = 20
+
+
+def pump_then_solenoid_off(pump, solenoid, utime, pump_off_ms=None):
+    pump.value(0)
+    lag = PUMP_SOLENOID_LAG_MS
+    if pump_off_ms is not None:
+        lag -= utime.ticks_diff(utime.ticks_ms(), pump_off_ms)
+    if lag > 0:
+        sleep_ms = getattr(utime, 'sleep_ms', None)
+        if sleep_ms is not None:
+            sleep_ms(lag)
+    solenoid.value(0)

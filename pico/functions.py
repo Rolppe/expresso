@@ -1,9 +1,23 @@
 import gc
 import os
+try:
+    from relayguard import pump_then_solenoid_off
+except ImportError:            # testit tuovat pico.functions-pakettina (c1x_lag_smoke)
+    from pico.relayguard import pump_then_solenoid_off
 
 # ============================================================================
 #  PRE-INFUSION
 # ============================================================================
+
+def _vent_end(brew_data, utime, p0, t0_ms, p):
+    # Jaannospaineen purku ennen pumppua (LEPOPAINE 7.12.2026): suljetun piirin lampolaajeneminen jattaa
+    # kattilaan jopa 13 bar; solenoidi auki purkaa sen ennen esiuuton pumppua. Rivi mittaa purun (paine
+    # alussa, kesto, kattilan T), ja uuton huippupaine lasketaan vasta tasta eteenpain (run_shot.running)
+    # t0_ms None = ei purettavaa: kelloa ei lueta turhaan (virtuaalikellon smoket, esiuutto_smoke 9/10/14/18/24)
+    ms = utime.ticks_diff(utime.ticks_ms(), t0_ms) if t0_ms is not None else 0
+    print('EU_VENT p0=%.2f p=%.2f ms=%d T=%.1f' % (p0, p, ms, getattr(brew_data, 'boiler_temperature', 0) or 0))
+    brew_data.shot_peak_armed = True
+
 
 async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_running=None):
     
@@ -28,6 +42,8 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
     pre_infusion_pressure = brew_data.get_pre_infusion_pressure()
     
     # If theres a pressure in system, let stabilize to pre-infusion pressure
+    vent_p0 = pressure
+    vent_t0 = utime.ticks_ms() if pressure > pre_infusion_pressure - 0.1 else None
     while pressure > pre_infusion_pressure - 0.1 and keep_running():
         
         brew_data.set_mode('pre-infusion pressure stabilization')
@@ -36,6 +52,7 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
         pressure = brew_data.get_pressure()
 
         await asyncio.sleep_ms(20)
+    _vent_end(brew_data, utime, vent_p0, vent_t0, pressure)
         
         
     # ===== PRE-INFUSION: BUILD-UP AND TIMED HOLD ===== #
@@ -392,9 +409,12 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     brew_data.set_mode('pre-infusion pressure stabilization')
     RELAY_SOLENOID.value(1)
     pressure = brew_data.get_pressure()
+    vent_p0 = pressure
+    vent_t0 = utime.ticks_ms() if pressure > target - 0.1 else None
     while pressure > target - 0.1 and keep_running():
         pressure = brew_data.get_pressure()
         await asyncio.sleep_ms(20)
+    _vent_end(brew_data, utime, vent_p0, vent_t0, pressure)
 
     brew_data.set_mode('pre-infusion pressure build-up')
     # Ytimen 1 jaksot (c1x:1, ks. EU_C1X_*): esiuutto ja uutto. Rengas, jono ja CX_OK sidotaan paikallisiin nimiin
@@ -1193,6 +1213,9 @@ async def run_shot(brew_data, utime, asyncio, pump_ratio_calculator, keep_runnin
     RELAY_HEATER.value(0)
     start_time = utime.ticks_ms()
     brew_data.shot_peak_pressure = 0.0
+    # Huippu vasta jaannospaineen purun jalkeen (_vent_end tai uuttosilmukan alku), muuten lepopaine
+    # (jopa 7,5 bar 12.11.2026) kirjautuisi uuton huipuksi (LEPOPAINE 7.12.2026)
+    brew_data.shot_peak_armed = False
     abort_reason = ''
     over = [0, 0]          # [consecutive samples over the limit, last sample timestamp]
     weight_start = brew_data.get_weight() if limit_weight else None
@@ -1202,7 +1225,7 @@ async def run_shot(brew_data, utime, asyncio, pump_ratio_calculator, keep_runnin
         if abort_reason:
             return False
         p_cur = max(getattr(brew_data, 'pressure_filtered', 0.0), getattr(brew_data, 'pressure', 0.0))
-        if p_cur > getattr(brew_data, 'shot_peak_pressure', 0.0):
+        if getattr(brew_data, 'shot_peak_armed', True) and p_cur > getattr(brew_data, 'shot_peak_pressure', 0.0):
             brew_data.shot_peak_pressure = p_cur
         # Only while the pump is adding pressure: with the solenoid closed the boiler's own thermal
         # expansion reaches ~14 bar at idle (17.9.2026), and a shot must be allowed to open the
@@ -1298,6 +1321,7 @@ async def run_shot(brew_data, utime, asyncio, pump_ratio_calculator, keep_runnin
             brew_data.set_mode('brew loop initialization')
             last_pump_ratio_time = utime.ticks_ms()
             RELAY_SOLENOID.value(1)
+            brew_data.shot_peak_armed = True
             brew_data.set_mode('brew loop')
 
             # Fast loop (~20-25 ms): pump decided every iteration by PumpPressureController;
@@ -1395,6 +1419,7 @@ async def run_shot(brew_data, utime, asyncio, pump_ratio_calculator, keep_runnin
 
         # ===== PRESSURE SOFT RELEASE ===== #
         RELAY_PUMP.value(0)
+        pump_off_ms = utime.ticks_ms()
         brew_data.set_pump_ratio(0)
         log_reason = 'abort' if abort_reason else 'switch_off'
         if brew_data.get_pressure() >= brew_data.get_soft_pressure_release_arming_pressure() and brew_data.get_pressure_soft_release_mode():
@@ -1409,7 +1434,7 @@ async def run_shot(brew_data, utime, asyncio, pump_ratio_calculator, keep_runnin
         # Loki loppuu ennen kuin solenoidi purkaa ryhman paineen kaukaloon (elokuun brew_logger)
         if brew_log is not None and brew_log.is_active():
             brew_log.end_session(utime.ticks_ms(), brew_data.get_weight(), log_reason)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime, pump_off_ms)
         if FEATURES['after_brew_pressure_drain_flag']:
             brew_data.set_mode('after brew pressure drain')
             pressure = brew_data.get_pressure()
@@ -1420,9 +1445,8 @@ async def run_shot(brew_data, utime, asyncio, pump_ratio_calculator, keep_runnin
                 RELAY_SOLENOID.value(0)
                 pressure = brew_data.get_pressure()
     finally:
-        RELAY_PUMP.value(0)
         RELAY_HEATER.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         tsens.c1_off()
         if diag is not None:
             diag.quiet = False
@@ -1607,8 +1631,7 @@ async def pressure_calibration_run(brew_data, utime, asyncio, stage):
     finally:
         if hold_controller is not None:
             hold_controller.stop()
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
 
     if reason or raw_n == 0:
@@ -1654,8 +1677,7 @@ async def pressure_zero_run(brew_data, utime, asyncio):
             if stable >= 3:
                 break
     finally:
-        RELAY_SOLENOID.value(0)
-        RELAY_PUMP.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
 
     sensor = brew_data.pressure_sensor
@@ -2004,8 +2026,7 @@ async def pressure_capture_run(brew_data, utime, asyncio, ms):
                     tray_reason = await tray_guard_recheck(brew_data, utime, asyncio, tray_state)
                     if tray_reason: reason = tray_reason
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
         brew_data.pcap_abort = False
     print('PCAP_END n=%d dur_us=%d pmax=%.2f reason=%s' % (
@@ -2154,8 +2175,7 @@ async def pressure_sweep_run(brew_data, utime, asyncio, ms):
                         break
             dur_ms = utime.ticks_diff(utime.ticks_ms(), dur_t0)
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
         brew_data.psweep_abort = False
     print('PSWEEP_END segs=%d dur_ms=%d reason=%s' % (segs_done, dur_ms, reason))
@@ -2268,8 +2288,7 @@ async def pressure_step_run(brew_data, utime, asyncio, target):
     except Exception:
         reason = 'error'
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
         brew_data.pstep_abort = False
     tray_reason = await tray_guard_recheck(brew_data, utime, asyncio, tray_state)
@@ -2458,8 +2477,7 @@ async def pressure_gap_run(brew_data, utime, asyncio, target):
     except Exception:
         reason = 'error'
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
         brew_data.pgap_abort = False
     tray_reason = await tray_guard_recheck(brew_data, utime, asyncio, tray_state)
@@ -2594,7 +2612,7 @@ async def pressure_clock_run(brew_data, utime, asyncio, target):
     except Exception:
         reason = 'error'
     finally:
-        RELAY_PUMP.value(0); RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE'); brew_data.vkello_abort = False
     tray_reason = await tray_guard_recheck(brew_data, utime, asyncio, tray_state)
     if tray_reason and reason == 'ok': reason = tray_reason
@@ -2783,7 +2801,7 @@ async def pressure_phase_sweep_run(brew_data, utime, asyncio, reps):
         reason = 'error'
         print('VSWEEP_ERR %r' % (e,))
     finally:
-        RELAY_PUMP.value(0); RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE'); brew_data.vsweep_abort = False
     tray_reason = await tray_guard_recheck(brew_data, utime, asyncio, tray_state)
     if tray_reason and reason == 'ok': reason = tray_reason
@@ -2908,8 +2926,7 @@ async def pressure_len_run(brew_data, utime, asyncio, target):
     except Exception:
         reason = 'error'
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
         brew_data.plen_abort = False
     tray_reason = await tray_guard_recheck(brew_data, utime, asyncio, tray_state)
@@ -2955,8 +2972,7 @@ async def pressure_vent_run(brew_data, utime, asyncio):
     except Exception:
         reason = 'error'
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
         brew_data.pvent_abort = False
     print('PVENT_END cycles=%d bar=%.2f reason=%s' % (cycles, bar, reason))
@@ -3038,7 +3054,7 @@ async def mains_calibrate(brew_data, utime, asyncio, ms=2000):
         print('MAINSCAL f=%.3f phase_us=%.0f amp=%.3f conf=%.2f n=%d ms=%d' % (
             f, phase_us, amp, conf, count, elapsed // 1000))
     finally:
-        RELAY_PUMP.value(0); RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
         brew_data.mcal_abort = False
 
@@ -3126,8 +3142,7 @@ async def pressure_hold_run(brew_data, utime, asyncio, seconds):
         # the host's only signal of what happened, since pico_dev.py phold waits on that marker.
         reason = 'error'
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         brew_data.set_mode('IDLE')
         brew_data.phold_abort = False
         print('PHOLD_END reason=%s bar=%.2f' % (reason, p_filt if p_filt is not None else 0.00))
@@ -3265,8 +3280,7 @@ async def throttle_warmup_run(brew_data, utime, asyncio, pump_ratio_calculator, 
     except Exception:
         reason = 'error'
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         pump_ratio_calculator.set_pump_off()
         brew_data.set_mode('IDLE')
         brew_data.klamp_abort = False
@@ -3469,8 +3483,7 @@ async def fast_heatup(utime, asyncio, brew_data):
         RELAY_SOLENOID.value(1)
         RELAY_PUMP.value(1)
         await asyncio.sleep(2)
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
 
         # Heat the boiler
         RELAY_HEATER.value(1)
@@ -3506,14 +3519,12 @@ async def fast_heatup(utime, asyncio, brew_data):
         RELAY_SOLENOID.value(1)
         RELAY_PUMP.value(1)
         await asyncio.sleep(0.5)
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
 
         # Sleep while boiler stabilizes
         await asyncio.sleep(15)
     finally:
-        RELAY_PUMP.value(0)
-        RELAY_SOLENOID.value(0)
+        pump_then_solenoid_off(RELAY_PUMP, RELAY_SOLENOID, utime)
         RELAY_HEATER.value(0)
 
 
