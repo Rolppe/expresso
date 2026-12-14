@@ -216,7 +216,7 @@ class TsX:
 P30 = 1 << 30
 utw = types.SimpleNamespace(ticks_us=lambda: int(time.perf_counter() * 1e6) % P30,
                             ticks_diff=lambda a, b: ((a - b + P30 // 2) % P30) - P30 // 2,
-                            ticks_add=lambda a, b: (a + b) % P30, ticks_ms=lambda: int(time.perf_counter() * 1e3))
+                            ticks_add=lambda a, b: (a + b) % P30, ticks_ms=lambda: int(time.perf_counter() * 1e3) % P30)
 tx = TsX()
 bd = types.SimpleNamespace(diag=None, tbusy=None, temperature_sensor=tx,
                            pressure_sensor=types.SimpleNamespace(pressure_sensor=types.SimpleNamespace(read_u16=lambda: 20000)))
