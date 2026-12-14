@@ -388,6 +388,9 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     # vali ms) vaiheista 3-4 run_shotin <label>_END-riville. brew=False: esiuutto kuten ennen, palauttaa None.
     import math
     from verkkokello import Verkkokello
+    # Kaikki tuonnit tassa, ennen ytimen 1 viritysta (CX_ARMED): kylma tuonti viritetyn jonon aikana pysaytti ytimen 0
+    # ~80 ms ja ydin 1 katkaisi uuton (EU_STARVE t_ms=13, bootin 1. uutto, UUTTO-STARVE-2026-12-14).
+    from pump_curve import PC_ML_TAB as pc_tab, PC_K_PULSED, PC_W_OFS_G, PC_W_END_OFS_G
     RELAY_PUMP, RELAY_SOLENOID, RELAY_HEATER = brew_data.get_relays()
     if keep_running is None:
         keep_running = brew_data.get_switch_brew().value
@@ -499,7 +502,6 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     bh_fill = [0, False, False]               # tayton iskut, paine noussut, vapaa virtaus (kaukalo nousee)
     # EB_PC (EXPRESSO-PUMPPUKAYRA): pumpattu ml uutossa (stage_b) ja tavoitepaineesta (RAMP_DONE) eteenpain samoista
     # iskuista kuin _bh_add. Vain tieto: ei vaikuta ohjaukseen. Yksi taulukkohaku iskua kohden (TILAUS-O).
-    from pump_curve import PC_ML_TAB as pc_tab, PC_K_PULSED, PC_W_OFS_G, PC_W_END_OFS_G
     pc = [0.0, 0.0]                           # ml koko uutto, ml RAMP_DONE:sta
     brew_data.pump_ml = 0.0
 
