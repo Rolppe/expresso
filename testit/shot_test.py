@@ -87,7 +87,7 @@ def make_brew_data():
     bd.brew_pressure = 8.0; bd.pressure_soft_release_mode = True; bd.pressure_soft_release_time = 1.0
     bd.soft_pressure_release_arming_pressure = 3; bd.brew_temperature = 93.0; bd.steam_temperature = 125
     bd.fast_heatup_mode = False; bd.mode = 'IDLE'; bd.pressure = 0.0; bd.boiler_temperature = 0.0
-    bd.pump_ratio = 0; bd.setting_changed = False
+    bd.pump_ratio = 0; bd.setting_changed = False; bd.thermal_stability = -10.0   # classes.BrewData.__init__ (TILAUS-Q)
     bd.test_shot_request = None; bd.test_shot_abort = False; bd.dev_safe = False
     bd.pcal_request = None; bd.pcal_cancel = False; bd.pcal_state = 'idle'; bd.pcal_stage = ''; bd.pcal_msg = ''
     bd.pcal_target = 0.0; bd.pcal_raw = {}; bd.pcal_points = {}
@@ -457,6 +457,7 @@ def make_scale(window_ms=1000):
     sc.calibrated = True
     sc.errors = 0
     sc._buf = []; sc._hist = []; sc._raw = []; sc._flow_raw = []
+    sc._seed_pending = False   # c5d5880: Scale.__init__ asettaa, __new__ ohittaa sen
     sc._flow_n = 48
     sc.flow_window_ms = window_ms
     sc.ready = lambda: True
