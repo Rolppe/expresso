@@ -336,12 +336,13 @@ class Scale:
         """run_shot: seuraava nayte pumpun kaydessa siementaa suodattimen kerran."""
         self._seed_pending = True
 
-    def arm_drop_detector(self, w=None, threshold=None, blanking_ms=None):
+    def arm_drop_detector(self, w=None, threshold=None, blanking_ms=None, hold=False):
         if getattr(self, 'drop_detector', None) is not None:
             if threshold is not None:
                 self.drop_detector.set_threshold(threshold)
             now = getattr(time, 'ticks_ms', lambda: 0)()
-            self.drop_detector.arm(w if w is not None else self.value(), now_ms=now, blanking_ms=blanking_ms)
+            self.drop_detector.arm(w if w is not None else self.value(), now_ms=now, blanking_ms=blanking_ms,
+                                    rate_g=DROP_RATE_HOLD_G if hold else None)
 
     def scale_meta(self):
         """Calibration for the brew log (UUTTOLOKI): the app rebuilds grams from the raw rows as
@@ -379,6 +380,10 @@ class Scale:
 # Pisaran laukaisuun vaadittu nousu ikkunassa (kayttaja 1.11.2026): 15 sokkoajossa ilman vetta nousu oli
 # enintaan 1,1 g / 1 s, oikeissa uutoissa 1,6-2,6 g / 1 s. Pelkka 0,50 g:n kynnys laukesi sokkoajoissa.
 DROP_RATE_G = 1.4
+# Paineen pidossa (TIPPATUNNISTUS 14.12.2026): 2 barin esiuuton pisaravirtaus on 0,3-0,9 g/s, joten 1,4 g/s ei laukea
+# koskaan. Pidossa paine on vakio eika vaaka enaa taivu, ja perustaso lukitaan uudelleen pidon alussa
+# (DROP_ARM_BLANK_MS), joten pidon raja on matalampi. Laukaisu sallitaan vain pidossa (functions.py drop_allowed).
+DROP_RATE_HOLD_G = 0.25
 DROP_RATE_MS = 1000
 DROP_RATE_N = 16            # renkaan pituus: 1 s + marginaali vaa'an ~10 Hz:n naytevalilla
 
@@ -394,6 +399,7 @@ class FirstDropDetector:
         self._ri = 0
         self._rn = 0
         self.threshold = threshold
+        self.rate_g = DROP_RATE_G
         self.k = k
         self.alpha_drift = alpha_drift
         self.blanking_ms = blanking_ms
@@ -456,8 +462,9 @@ class FirstDropDetector:
         self.trigger_weight = None
         self._st_reset()
 
-    def arm(self, current_weight=None, now_ms=None, blanking_ms=None):
-        """Lukitsee perustason esiuuton alkaessa."""
+    def arm(self, current_weight=None, now_ms=None, blanking_ms=None, rate_g=None):
+        """Lukitsee perustason esiuuton alkaessa; rate_g = nousunopeuden raja (oletus DROP_RATE_G)."""
+        self.rate_g = DROP_RATE_G if rate_g is None else rate_g
         self.armed_baseline = current_weight if current_weight is not None else self.baseline
         self.arm_time = now_ms
         if blanking_ms is not None:
@@ -522,7 +529,7 @@ class FirstDropDetector:
         rate_ok = True
         if now_ms is not None:
             rate = self._rate(g, now_ms)
-            rate_ok = rate is not None and rate >= DROP_RATE_G
+            rate_ok = rate is not None and rate >= self.rate_g
             if rate is not None and rate > self.st_rate:
                 self.st_rate = rate
         if rise >= self.threshold and rate_ok:

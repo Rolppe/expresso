@@ -217,6 +217,19 @@ def test_shot_trigger_transition():
     scale.drop_detector.feed(103.10, now_ms=4100)
     check('X6 real drop after blanking triggers', scale.drop_detected() is True)
 
+    # X7-X9 (TIPPATUNNISTUS 14.12.2026): 2 barin pidossa pisaravirtaus 0,3-0,9 g/s
+    scale.arm_drop_detector(w=200.0, threshold=0.50, blanking_ms=1200)
+    for i, t in enumerate(range(2400, 5400, 100)):
+        scale.drop_detector.feed(200.0 + 0.6 * (t - 2400) / 1000.0, now_ms=t)
+    check('X7 0.6 g/s outside hold -> False (1.4 g/s limit)', scale.drop_detected() is False)
+    scale.arm_drop_detector(w=200.0, threshold=0.50, blanking_ms=1200, hold=True)
+    for t in range(2400, 3400, 100):
+        scale.drop_detector.feed(200.05, now_ms=t)
+    check('X8 settled hold, no rise -> False', scale.drop_detected() is False)
+    for t in range(3400, 5400, 100):
+        scale.drop_detector.feed(200.05 + 0.4 * (t - 3400) / 1000.0, now_ms=t)
+    check('X9 0.4 g/s drip in hold triggers', scale.drop_detected() is True)
+
 if __name__ == '__main__':
     test_defaults_and_clamping()
     test_commands()

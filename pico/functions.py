@@ -104,7 +104,7 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
                     scale_obj = getattr(brew_data, 'tray_scale', None)
                     if scale_obj is not None:
                         th = getattr(brew_data, 'get_pre_infusion_trigger_threshold', lambda: None)()
-                        scale_obj.arm_drop_detector(w=brew_data.get_weight(), threshold=th, blanking_ms=DROP_ARM_BLANK_MS)
+                        scale_obj.arm_drop_detector(w=brew_data.get_weight(), threshold=th, blanking_ms=DROP_ARM_BLANK_MS, hold=True)
                 target = ramped
         else:
             target = pre_infusion_pressure
@@ -623,7 +623,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 if (hold_t is None or utime.ticks_diff(t, hold_t) < EU_OVER_MS * 1000) and p5 > rise_max:
                     rise_max = p5
                 scale_obj = getattr(brew_data, 'tray_scale', None)
-                drop_allowed = hold_t is not None or utime.ticks_diff(t, t0) >= 3000000
+                drop_allowed = hold_t is not None   # vain pidossa: 3 s -saanto laukesi vaa'an asettumisesta (TIPPATUNNISTUS)
                 drop_trig = (not stage_b and drop_allowed and
                              getattr(brew_data, 'get_pre_infusion_trigger_mode', lambda: False)() and
                              getattr(scale_obj, 'drop_detected', lambda: False)())
@@ -768,7 +768,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                                     brew_data.set_mode('pre-infusion main')
                                     if scale_obj is not None:
                                         th = getattr(brew_data, 'get_pre_infusion_trigger_threshold', lambda: None)()
-                                        scale_obj.arm_drop_detector(w=brew_data.get_weight(), threshold=th, blanking_ms=DROP_ARM_BLANK_MS)
+                                        scale_obj.arm_drop_detector(w=brew_data.get_weight(), threshold=th, blanking_ms=DROP_ARM_BLANK_MS, hold=True)
                                 out.append('%s_HOLD t_ms=%d p=%.2f wait_ms=%d' % (
                                     tag, utime.ticks_diff(t, t0) // 1000, p5, utime.ticks_diff(t, sp_t) // 1000))
                     else:
