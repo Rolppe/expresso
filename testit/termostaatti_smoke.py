@@ -102,10 +102,9 @@ check('A3 IDLE: päällekytkentöjä 20 s:ssa 3-4 (5 s jakso)', 3 <= switches <=
 check('A4 rele kirjoitetaan joka kierroksella (vartio näkee)', writes == passes, '%d/%d' % (writes, passes))
 
 # 2. other modes: 2 s cycle, 200 ms steps
+# STEAM: höyrytavoite on minimilämpötila, sen alla täysi teho (HOYRY-PRIORITEETTI 14.12.2026)
 on, inner, _, _ = runs('STEAM', 95.3)
-switches = sum(1 for v, _ in inner if v == 1)
-check('B1 STEAM: lyhin jakso >= 200 ms', inner and min(l for _, l in inner) >= 200, min(l for _, l in inner) if inner else None)
-check('B2 STEAM: päällekytkentöjä 20 s:ssa 9-10 (2 s jakso)', 9 <= switches <= 10, switches)
+check('B1 STEAM: minimin alla rele aina päällä', on == 1 and not inner, on)
 
 # 3. at or above target: never on; far below: always on
 # (inside the IDLE PI band +-2 C the PI may hold a small duty above the target; that is section 5)

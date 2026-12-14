@@ -271,9 +271,9 @@ def test_priority_hierarchy():
 
 def test_upper_pressure_limit():
     clock[0] = 10000
-    bd = MockBD(mode='STEAM', target=135.0, temp=134.0, p=2.4)
+    bd = MockBD(mode='STEAM', target=135.0, temp=136.0, p=2.4)
     bd.steam_pressure_high = 2.5
-    sensor = Sensor(134.0)
+    sensor = Sensor(136.0)
     relay = Relay()
     th = C.Thermostat(bd, {}, relay, sensor, U)
 
@@ -287,11 +287,39 @@ def test_upper_pressure_limit():
     th.run()
     check('U2 paine ylärajan yli: lämmitin pois', not th.heat_on and relay.v == 0)
 
+    # Minimilämpötila ohittaa paineen ylärajan (HOYRY-PRIORITEETTI 14.12.2026)
+    sensor.t = 134.0
+    th.run()
+    check('U3 T < min ja p > yläraja: täysi teho', th.heat_on and relay.v == 1)
+
+
+def test_min_temperature_priority():
+    """Loki 14.12.2026 10.14-10.16: T jäi 124-130 C:een, lämmitin päällä 37 %."""
+    clock[0] = 20000
+    bd = MockBD(mode='STEAM', target=135.0, temp=128.0, p=2.3)
+    sensor = Sensor(128.0)
+    relay = Relay()
+    th = C.Thermostat(bd, {}, relay, sensor, U)
+    on = 0
+    for i in range(20):
+        clock[0] += 250
+        th.run()
+        on += relay.v
+    check('M1 T 128 < min, p 2.3 ei boostia: lämmitin jatkuvasti päällä', on == 20, on)
+    sensor.t = 137.0
+    th.run()
+    check('M2 T >= min, p 2.3 ei boostia: lämmitin pois', not th.heat_on and relay.v == 0)
+    sensor.t = 140.5
+    bd.pressure = 1.2
+    th.run()
+    check('M3 T >= max: pois vaikka p alhaalla', not th.heat_on and relay.v == 0)
+
 
 if __name__ == '__main__':
     test_pressure_settings()
     test_valve_open_and_close()
     test_priority_hierarchy()
     test_upper_pressure_limit()
+    test_min_temperature_priority()
     print('RESULT: %d failed' % len(FAILED))
     sys.exit(1 if FAILED else 0)

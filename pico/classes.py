@@ -2150,50 +2150,29 @@ class Thermostat:
 
 
     def _steam_heat(self, now, boiler_temperature, target_temperature, heating_speed):
+        """Höyrytilan lämmitys (HOYRY-PRIORITEETTI 14.12.2026, TILAUS-R). Järjestys:
+        1. T >= max -> pois.  2. T < min (höyrytavoite) -> täysi teho paineesta riippumatta
+        (turvana relayguard 160 C).  3. Välissä paineohjaus: yläraja pois, venttiiliboost päälle,
+        muuten pois."""
         self.pi_start = None
+        self.step_start = None
         t_max = getattr(self.brew_data, 'get_steam_temperature_max', lambda: 140.0)()
         p_trig = getattr(self.brew_data, 'get_steam_valve_trigger', lambda: getattr(self.brew_data, 'steam_valve_trigger', 1.8))()
         p_rel = getattr(self.brew_data, 'get_steam_valve_release', lambda: getattr(self.brew_data, 'steam_valve_release', 2.1))()
         p_high = getattr(self.brew_data, 'get_steam_pressure_high', lambda: getattr(self.brew_data, 'steam_pressure_high', 2.5))()
         pressure = getattr(self.brew_data, 'pressure', None)
 
-        # YLEISET TURVAEHDOT (korkein prioriteetti): Maksimilämpötila ja maksimipaine
-        # 1. Jos maksimilämpötila ylittyy, lämmitin on ehdottomasti POIS
-        if boiler_temperature >= t_max:
+        # Venttiiliboostin tila seuraa painetta aina (avaus <= trigger, sulku release-pisteessä 2 kierrosta)
+        if pressure is None or pressure >= p_high:
             self.steam_boost = False
-            self.heat_on = False
-            return
-
-        # 2. Jos paine saavuttaa ylärajan, lämmitin on ehdottomasti POIS
-        if pressure is not None and pressure >= p_high:
-            self.steam_boost = False
-            self.heat_on = False
             self.steam_p_min = None
-            return
-
-        if pressure is None:
-            # Fallback for simple unit test mocks without pressure sensor: standard cycler below target
-            if boiler_temperature >= target_temperature:
-                self.heat_on = False
-                return
-            step_ms = HEAT_PERIOD_MS // HEAT_STEPS
-            if self.step_start is None or self.utime.ticks_diff(now, self.step_start) >= step_ms:
-                self.step_start = now
-                self.heat_on = (boiler_temperature < (target_temperature - (heating_speed * 2))) and \
-                    Thermostat.heat_cycler(self, boiler_temperature, target_temperature)
-            return
-
-        # PAINE-OHJATTU LÄMMITYS (Höyryventtiili)
-        # Kun paine tippuu alle steam_valve_trigger -rajan (venttiili avattu):
-        # Lämmitin kytketään TÄYDELLE TEHOLLE.
-        if pressure <= p_trig:
+            self.steam_rise_count = 0
+        elif pressure <= p_trig:
             self.steam_boost = True
             if self.steam_p_min is None or pressure < self.steam_p_min:
                 self.steam_p_min = pressure
             self.steam_rise_count = 0
         elif self.steam_boost:
-            # Kun venttiili suljetaan ja paine palautuu steam_valve_release -pisteeseen asti:
-            # Pysäytetään paineohjattu lämmitys (steam_boost = False).
             if pressure >= p_rel:
                 self.steam_rise_count += 1
                 if self.steam_rise_count >= 2:
@@ -2203,23 +2182,14 @@ class Thermostat:
             else:
                 self.steam_rise_count = 0
 
-        # Jos paineohjattu lämmitys on aktiivinen: täysi teho
-        if self.steam_boost:
-            self.heat_on = True
-            return
-
-        # TERMOSTAATTIOHJAUS
-        # Kun paineohjattu lämmitys ei ole aktiivinen:
-        # Lämpötilaa ohjataan normaalisti termostaatilla suhteessa tavoitelämpötilaan.
-        if boiler_temperature >= target_temperature:
+        if boiler_temperature >= t_max:
+            self.steam_boost = False
             self.heat_on = False
+        elif boiler_temperature < target_temperature:
+            self.heat_on = True
         else:
-            step_ms = HEAT_PERIOD_MS // HEAT_STEPS
-            if self.step_start is None or self.utime.ticks_diff(now, self.step_start) >= step_ms:
-                self.step_start = now
-                self.heat_on = (boiler_temperature < (target_temperature - (heating_speed * 2))) and \
-                    Thermostat.heat_cycler(self, boiler_temperature, target_temperature)
-    
+            self.heat_on = self.steam_boost
+
 
     def heat_cycler(self, temperature, target_temperature):
         return_bool = False
