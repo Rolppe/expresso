@@ -31,8 +31,8 @@
   },
   {
     "name": "/classes.py",
-    "sha256": "ec4a21e3cfa060d1dbcb0ab6109f663aa4cc64b25f5be1afe4402e5f0de63335",
-    "size": 120252
+    "sha256": "674b69f278ec885a495ca8d878a2a6347fdcb76f67d0788854344dcde7752be8",
+    "size": 118765
   },
   {
     "name": "/commands.py",
