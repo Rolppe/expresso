@@ -39,6 +39,10 @@ GATE_MAX = 20
 # replay e/g/h: lukittuja virheita > LOCK_US 0 (ilman 16/10/0). GATE_MAX:n jalkeen viite siirtyy
 # (pysyva painetason muutos, esim. kuristimen kaanto).
 P_GATE_BAR = 1.0
+# Iskuoppi (K7 vaihe 2, TILAUS-B: vaihe paineesta): kuvion iskun rele-hetki t_on -> paineen nousun alku. Mitattu
+# K7c viiveajo 2 (15.12.2026, 9 bar, solenoidi auki): mediaani RISE_LAG_US, hajonta R_ISKU_SD_US (n=400).
+RISE_LAG_US = 18826
+R_ISKU_SD_US = 1735
 
 _TAB_N = 256
 _COS = [math.cos(2 * math.pi * i / _TAB_N) for i in range(_TAB_N)]
@@ -82,13 +86,14 @@ class Verkkokello:
         m = round(self._m(t))
         return utime.ticks_add(self.ref, round(self.frac + m * self.T + self.d * m * m / 2.0))
 
-    def update(self, t_mid, z):
+    def update(self, t_mid, z, r=None):
+        """r: mittauksen varianssi (us^2); oletus self.r (IQ-ikkuna)."""
         m = round(self._m(t_mid))
         self.frac += m * self.T + self.d * m * m / 2.0
         self._norm()
         self.T += self.d * m
         P = self._grow(m)
-        s = P[0][0] + self.r
+        s = P[0][0] + (self.r if r is None else r)
         K = [P[i][0] / s for i in range(3)]
         self.frac += K[0] * z
         self._norm()
@@ -174,6 +179,16 @@ class Verkkokello:
         """0 = ikkuna paivittaa kellon, 1 = amplitudiportti hylkasi, 2 = paineportti hylkasi."""
         if not self.gate(amp): return 1
         return 0 if self.pgate(p) else 2
+
+    def isku(self, t_on, t_rise, p):
+        """Kuvion iskusta: z = (t_rise - RISE_LAG_US) - edge(t_on) modulo T (puoliaalto: yksi aktiivinen nollakohta
+        jaksossa). Paineportti kuten IQ-ikkunalla (amplitudiportti ei: IQ-amp 9 barissa = kohina). Palauttaa (z, g),
+        g 0 = paivitti, 2 = paineportti hylkasi."""
+        z = utime.ticks_diff(utime.ticks_add(t_rise, -RISE_LAG_US), self.edge(t_on))
+        z -= self.T * round(z / self.T)
+        if not self.pgate(p): return z, 2
+        self.update(t_on, z, R_ISKU_SD_US * R_ISKU_SD_US)
+        return z, 0
 
     def iq_close(self, t, learn=True):
         n = self.iq_n

@@ -3523,6 +3523,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     lock_ms = -1
     unlocks = 0                  # lukituksen purut (2.5*sd > EU_PHASE_OK_US)
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
+    rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
     clock = None
     jm = [0, 0, 0, 0]   # V-3601: iq, gc, pr (print), yld (sleep_ms(0)) enimmaiskesto us
     rate = min(KURI_CYCLES, max(1, int(getattr(brew_data, 'throttle_set', 25))))
@@ -3659,9 +3660,11 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                             p >= KURI_FULL_BAR or utime.ticks_diff(utime.ticks_ms(), full_t0) >= KURI_FULL_MS):
                         phase_ok = True
                         if lock_ms < 0: lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
-                    # Viiveloki: kuvion iskun alku (rele paalle tassa kohdassa), kun kello on lukittu
-                    if rl_t is None and phase_ok and ia.start and sd_t < RL_SD_US and len(rl_z) < RL_MAX:
+                    # Iskuoppi + viiveloki: kuvion iskun alku (rele paalle tassa kohdassa). Kello oppii jokaisesta
+                    # kuvion iskusta (K7 vaihe 2); viiveloki vain kellon ollessa lukittu (sd < RL_SD_US).
+                    if rl_t is None and phase_ok and ia.start:
                         rl_t, rl_e, rl_b = t, clock.edge(t), 99.0
+                        rl_log = sd_t < RL_SD_US and len(rl_z) < RL_MAX
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
                     if steps:
                         r = _kuri_steps(steps, ks, start, phase_ok, utime)
@@ -3707,12 +3710,16 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     if rl_t is not None:
                         d = utime.ticks_diff(tq, rl_t)
                         if d >= RL_WIN1_US:
-                            rl_t = None; rl_miss += 1
+                            if rl_log: rl_miss += 1
+                            rl_t = None
                         elif d >= RL_WIN0_US:
                             if bar < rl_b:
                                 rl_b = bar
                             elif bar > rl_b + RL_RISE_BAR:
-                                rl_z.append(utime.ticks_diff(tq, rl_e)); rl_t = None
+                                if rl_log: rl_z.append(utime.ticks_diff(tq, rl_e))
+                                if clock.isku(rl_t, tq, bar)[1] == 0: rl_lrn += 1
+                                else: rl_pg += 1
+                                rl_t = None
             if stop0: reason = stop0
         except Exception as e:
             reason = 'error'
@@ -3744,8 +3751,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
     rlm, rls, rln = _rl_stat(rl_z)
-    print('KURI_RLAG med=%d sd=%d n=%d miss=%d T_us=%.3f z=%s' % (
-        rlm, rls, rln, rl_miss, clock.T if clock is not None else 0.0, ','.join(str(x) for x in rl_z)))
+    print('KURI_RLAG med=%d sd=%d n=%d miss=%d isku_lrn=%d isku_pg=%d T_us=%.3f z=%s' % (
+        rlm, rls, rln, rl_miss, rl_lrn, rl_pg, clock.T if clock is not None else 0.0, ','.join(str(x) for x in rl_z)))
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
         await asyncio.sleep_ms(50)
