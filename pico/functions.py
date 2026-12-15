@@ -3438,6 +3438,25 @@ KURI_FULL_BAR = 4.0          # alkunosto: taysi sykli jatkuu lukituksen jalkeen,
 KURI_FULL_MS = 3000          # ... tai taytta tehoa on ajettu nain kauan (kahva irti: paine ei nouse); 9 barin kahvalla 4 -> 11 bar ~1,5 s
 
 
+# Viiveloki (K7 iskuoppi vaihe 2, kayttaja 15.12.2026): kuvion iskun rele-hetki t_on -> paineen nousun alku. Kun kello on
+# lukittu (sd < RL_SD_US), ikkunasta t_on+RL_WIN0_US..RL_WIN1_US haetaan ensimmainen nayte > ikkunan pohja + RL_RISE_BAR
+# (~3x kohinan max 0,046). rlag = nousu - clock.edge(t_on): mediaani = RISE_LAG_US, hajonta = kellon paivityksen r.
+RL_SD_US = 1000
+RL_WIN0_US = 5000
+RL_WIN1_US = 60000
+RL_RISE_BAR = 0.15
+RL_MAX = 400                 # tallennettuja viiveita enintaan (KURI_RLAG-rivi lopussa)
+
+
+def _rl_stat(z):
+    """(mediaani, keskihajonta, n) viivelistasta us; tyhja -> (0, 0, 0)."""
+    n = len(z)
+    if not n: return 0, 0, 0
+    s = sorted(z)
+    m = sum(z) / n
+    return s[n // 2], int((sum((x - m) ** 2 for x in z) / n) ** 0.5), n
+
+
 def _kuri_on(j, rate):
     """Kuvio: kohta j (lukituksesta tai askeleen alusta) iskee, jos j*rate//50 kasvaa. Molemmat polut kayttavat tata."""
     return (j + 1) * rate // KURI_CYCLES > j * rate // KURI_CYCLES
@@ -3498,6 +3517,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     strokes = err = late_max = windows = learned = n_slot = 0
     lock_ms = -1
     unlocks = 0                  # lukituksen purut (2.5*sd > EU_PHASE_OK_US)
+    rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     clock = None
     jm = [0, 0, 0, 0]   # V-3601: iq, gc, pr (print), yld (sleep_ms(0)) enimmaiskesto us
     rate = min(KURI_CYCLES, max(1, int(getattr(brew_data, 'throttle_set', 25))))
@@ -3552,10 +3572,11 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     pr_due = False
                     ta = utime.ticks_us()
                     sd_p = clock.sd_us(tc)   # lock= nykytila, ei phase_ok-salpa (K7)
-                    print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d win=%d lrn=%d amp=%.3f g=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d' % (
+                    rlm, rls, rln = _rl_stat(rl_z)
+                    print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d win=%d lrn=%d amp=%.3f g=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d rlag=%d/%d/%d/m%d' % (
                         utime.ticks_diff(utime.ticks_ms(), start), p, p_filt, brew_data.get_weight() or 0.0,
                         ia.strokes, 1 if clock.locked(tc, sd_p) else 0, sd_p, err, late_max, windows, learned,
-                        clock.last_amp, clock.last_g, jm[0], jm[1], jm[2], jm[3]))
+                        clock.last_amp, clock.last_g, jm[0], jm[1], jm[2], jm[3], rlm, rls, rln, rl_miss))
                     jmax_note(2, ta)
                 ta = utime.ticks_us()
                 await asyncio.sleep_ms(0)
@@ -3624,7 +3645,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         reason = tray_reason; break
                     # Lukitus seuraa kellon epavarmuutta molempiin suuntiin (K7 15.12.2026: lukittuna sd ajelehti 46 ms:iin
                     # ja kuvio iski vaaraan kohtaan). Purku -> taysi sykli, jolloin kello oppii ja lukitus palaa.
-                    ph_ok = 2.5 * clock.sd_us(t) < EU_PHASE_OK_US
+                    sd_t = clock.sd_us(t)
+                    ph_ok = 2.5 * sd_t < EU_PHASE_OK_US
                     if phase_ok and not ph_ok:
                         phase_ok = False
                         unlocks += 1
@@ -3632,6 +3654,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                             p >= KURI_FULL_BAR or utime.ticks_diff(utime.ticks_ms(), full_t0) >= KURI_FULL_MS):
                         phase_ok = True
                         if lock_ms < 0: lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
+                    # Viiveloki: kuvion iskun alku (rele paalle tassa kohdassa), kun kello on lukittu
+                    if rl_t is None and phase_ok and ia.cur and not ia.was_on and sd_t < RL_SD_US and len(rl_z) < RL_MAX:
+                        rl_t, rl_e, rl_b = t, clock.edge(t), 99.0
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
                     if steps:
                         r = _kuri_steps(steps, ks, start, phase_ok, utime)
@@ -3674,6 +3699,15 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     cyc_s += bar; cyc_n += 1
                     clock.iq_add(tq, bar)
                     if clock.iq_ready(tq): iq_due = True
+                    if rl_t is not None:
+                        d = utime.ticks_diff(tq, rl_t)
+                        if d >= RL_WIN1_US:
+                            rl_t = None; rl_miss += 1
+                        elif d >= RL_WIN0_US:
+                            if bar < rl_b:
+                                rl_b = bar
+                            elif bar > rl_b + RL_RISE_BAR:
+                                rl_z.append(utime.ticks_diff(tq, rl_e)); rl_t = None
             if stop0: reason = stop0
         except Exception as e:
             reason = 'error'
@@ -3704,6 +3738,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d' % (
         reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
+    rlm, rls, rln = _rl_stat(rl_z)
+    print('KURI_RLAG med=%d sd=%d n=%d miss=%d T_us=%.3f z=%s' % (
+        rlm, rls, rln, rl_miss, clock.T if clock is not None else 0.0, ','.join(str(x) for x in rl_z)))
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
         await asyncio.sleep_ms(50)
