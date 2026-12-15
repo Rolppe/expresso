@@ -43,6 +43,7 @@ P_GATE_BAR = 1.0
 # K7c viiveajo 2 (15.12.2026, 9 bar, solenoidi auki): mediaani RISE_LAG_US, hajonta R_ISKU_SD_US (n=400).
 RISE_LAG_US = 18826
 R_ISKU_SD_US = 1735
+R_ISKU_GATE = 3     # |z| > 3 sd -> isku ei paivita kelloa (smoke 15.12.2026: muuten overpressure)
 
 _TAB_N = 256
 _COS = [math.cos(2 * math.pi * i / _TAB_N) for i in range(_TAB_N)]
@@ -182,11 +183,13 @@ class Verkkokello:
 
     def isku(self, t_on, t_rise, p):
         """Kuvion iskusta: z = (t_rise - RISE_LAG_US) - edge(t_on) modulo T (puoliaalto: yksi aktiivinen nollakohta
-        jaksossa). Paineportti kuten IQ-ikkunalla (amplitudiportti ei: IQ-amp 9 barissa = kohina). Palauttaa (z, g),
-        g 0 = paivitti, 2 = paineportti hylkasi."""
+        jaksossa). Paineportti kuten IQ-ikkunalla (amplitudiportti ei: IQ-amp 9 barissa = kohina). Poikkeamaportti:
+        |z| > R_ISKU_GATE sd ei paivita (nousun tunnistus vareilysta heiluttaisi kelloa). Palauttaa (z, g),
+        g 0 = paivitti, 1 = poikkeamaportti hylkasi, 2 = paineportti hylkasi."""
         z = utime.ticks_diff(utime.ticks_add(t_rise, -RISE_LAG_US), self.edge(t_on))
         z -= self.T * round(z / self.T)
         if not self.pgate(p): return z, 2
+        if abs(z) > R_ISKU_GATE * R_ISKU_SD_US: return z, 1
         self.update(t_on, z, R_ISKU_SD_US * R_ISKU_SD_US)
         return z, 0
 

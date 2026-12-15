@@ -162,6 +162,7 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
 EU_OFF_US = 13600            # paatoskohta kellon reunasta: tauon alku (vsweep-a 8,5-18,7 ms keskikohta)
 EU_GAP_US = 10000            # TILAUS-L: pienin tauko, kun vaihe tunnetaan
 EU_PHASE_OK_US = 4000        # 2,5 sd alle taman -> 10 ms tauot; marginaali lohkon reunoihin 5 ms
+EU_PHASE_LOSS_US = 8000      # kurin lukitus purkautuu vasta, kun 2,5 sd >= taman (hystereesi, ks. throttle_set_run)
 EU_LATE_MAX_US = 300         # = VSWEEP_LATE_MAX_US
 EU_MIN_SLOT_US = 15000       # paatoskohtien vali vahintaan (kellon korjaus ei tuplaa paatosta)
 EU_YIELD_US = 3000           # asyncio-vuoro vain, kun seuraavaan tapahtumaan on tata enemman
@@ -3521,7 +3522,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     p_filt = p_max = raw_max = 0.0
     strokes = err = late_max = windows = learned = n_slot = 0
     lock_ms = -1
-    unlocks = 0                  # lukituksen purut (2.5*sd > EU_PHASE_OK_US)
+    unlocks = 0                  # lukituksen purut (2.5*sd >= EU_PHASE_LOSS_US)
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
     clock = None
@@ -3653,7 +3654,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     # ja kuvio iski vaaraan kohtaan). Purku -> taysi sykli, jolloin kello oppii ja lukitus palaa.
                     sd_t = clock.sd_us(t)
                     ph_ok = 2.5 * sd_t < EU_PHASE_OK_US
-                    if phase_ok and not ph_ok:
+                    if phase_ok and 2.5 * sd_t >= EU_PHASE_LOSS_US:
                         phase_ok = False
                         unlocks += 1
                     elif not phase_ok and ph_ok and (
