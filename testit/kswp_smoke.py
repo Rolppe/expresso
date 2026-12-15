@@ -21,9 +21,9 @@ import kuri_smoke as K   # noqa: E402
 E, F, U, GC = K.E, K.F, K.U, K.GC
 
 
-def run_steps(bd, steps, seed=1, stop_at=None, devsafe_at=None, stall_hz=5.0):
+def run_steps(bd, steps, seed=1, stop_at=None, devsafe_at=None, stall_hz=5.0, gc=True):
     random.seed(seed)
-    GC.enable()
+    if gc: GC.enable()
     GC.start()
     t_call = U.us
     state = {'stop': False}
@@ -141,6 +141,38 @@ def main():
     C.handle_command(b, 'kswp:5:25')
     b.set_dev_safe(True)
     check('6 dev:safe peruu jonossa olevan', b.kswp_request is None and b.kswp_abort is True)
+
+    # 7. KSWP-UUTTOAJASTUS: kswp-polku kutsuu samaa ajastusta (Iskuajastin.fire/book) kuin uutto ja tekee 10 ms tauon
+    # EU_OFF_US-kohdassa (passiivisella puolijaksolla, poistaa iskun); kurin omaa ajastusta ei ole
+    import inspect
+    check('7 kswp (throttle_set_run) ja uutto (pre_infusion_phased) luovat saman Iskuajastin-luokan',
+          'Iskuajastin(' in inspect.getsource(F.throttle_set_run) and 'Iskuajastin(' in inspect.getsource(F.pre_infusion_phased), '')
+    calls = {'kswp': 0, 'uutto': 0}
+    who = ['kswp']
+    ob = F.Iskuajastin.book
+
+    def cb(self, t, p):
+        calls[who[0]] += 1
+        return ob(self, t, p)
+    F.Iskuajastin.book = cb
+    try:
+        bd = K.Bd(rate=0, phi_us=7300.0)
+        txt, t_call = run_steps(bd, [(25, 6000)], stall_hz=0.0, gc=False)
+        who[0] = 'uutto'
+        E.run(E.BrewData(phi_us=7300.0), until_s=3.0, seed=4)
+    finally:
+        F.Iskuajastin.book = ob
+    check('7 sama Iskuajastin.book kutsutaan kswp:ssa ja uutossa', calls['kswp'] > 200 and calls['uutto'] > 50, calls)
+    lock_ms = int(E.field(txt, 'KURI_END', 'lock_ms') or -1)
+    t_lock = t_call + lock_ms * 1000 + 200000
+    pl = [(o, n) for o, t, n in zip(bd.plant.pause_offs, bd.plant.pause_t, bd.plant.pause_lens) if t >= t_lock and n]
+    short = [(o, n) for o, n in pl if n < 15000]
+    good = [1 for o, n in short if 9500 <= n <= 11500 and 2000 <= o <= 8000]
+    check('7 kswp lukituksen jalkeen: tauot 10 ms passiivisella puolijaksolla (EU_OFF_US-kohta)',
+          lock_ms > 0 and len(short) > 100 and len(good) >= 0.95 * len(short), (lock_ms, len(short), len(good)))
+    st = [t for t in bd.plant.stroke_times if t >= t_lock]
+    gaps = [round((b - a) / K.CYC) for a, b in zip(st, st[1:])]
+    check('7 kswp 25/s: iskuvalit 2 jaksoa (tauko poistaa tasan yhden iskun)', len(gaps) > 100 and set(gaps) == {2}, sorted(set(gaps)))
 
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0

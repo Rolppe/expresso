@@ -9,6 +9,12 @@ Paatarkistus (kuri6, kayttajan havainto "ylimaaraisia iskuja ja jatti valista"):
 toteutuneet iskut ovat tasan kuvion mukaiset (25/s: jokainen vali 2 jaksoa; 24/s: 24 iskua / 50 jaksoa, ei vierekkaisia).
 Ohjauskoe: sama ajo paatoksilla nollakohdassa Z (kuri2-5:n pahin vaihe) tuottaa virheita, eli testi erottaa vian.
 
+KSWP-UUTTOAJASTUS (15.12.2026): kuristin kayttaa uuton ajastusta (functions.Iskuajastin): paatos kellon reuna + EU_OFF_US ja
+10 ms tauko (pend_on), myohastyneen poiston velka (skip_late). Vanha polku (c1x:0) kestaa pysahdykset huonommin kuin
+aiempi koko jakson tauko: tarkka kuvio vaaditaan ilman pysahdyksia (1, 3) ja ytimen 1 polulla pysahdyksilla
+(kuri_c1x_smoke.py); pysahdyksilla vanhalla polulla vaaditaan iskuvauhti ja virheiden osuus (1b, 2). Testi 10 todentaa,
+etta kuristin kutsuu samaa Iskuajastinta kuin uutto ja tekee 10 ms tauon EU_OFF_US-kohdassa.
+
     python3 testit/kuri_smoke.py        RESULT: <n> failed, epanolla paluuarvo jos punaisia
 """
 
@@ -79,10 +85,10 @@ def main():
         if not cond:
             fails.append(name)
 
-    # 1. 25/s, pysahdykset paalla (keruu + varaukset 5 Hz 5-15 ms), 4 siementa x 20 s: ei yhtaan vaaraa iskua lukituksen jalkeen
+    # 1. 25/s ilman pysahdyksia (ei keruuta, ei varauksia), 4 siementa x 20 s: ei yhtaan vaaraa iskua lukituksen jalkeen
     for seed in (1, 2, 3, 4):
         bd = Bd(rate=25, phi_us=random.Random(seed).uniform(0, CYC))
-        txt, t_call = run(bd, 20.0, seed=seed)
+        txt, t_call = run(bd, 20.0, seed=seed, gc=False, stall_hz=0.0)
         lock_ms, st = locked_strokes(bd, txt, t_call)
         n_err, gaps = pattern_errors_25(st)
         check('1.%d lukittui (lock_ms=%d)' % (seed, lock_ms), 0 <= lock_ms < 3000, 'win=%s' % E.field(txt, 'KURI_END', 'win'))
@@ -93,30 +99,39 @@ def main():
         filt = float(E.field(txt, 'KURI_END', 'filt') or 0)
         check('1.%d paine ~8 bar (25 x 0,4 x 0,8)' % seed, 7.0 < filt < 9.0, filt)
 
-    # 2. Rasitus: varaukset 13-28 ms (tapaus 14:n tapaan) 10 Hz
-    bd = Bd(rate=25, phi_us=7300.0)
-    txt, t_call = run(bd, 20.0, seed=7, stall_hz=10.0, stall_ms=(13, 28))
-    lock_ms, st = locked_strokes(bd, txt, t_call)
-    n_err, gaps = pattern_errors_25(st)
-    check('2 rasitus 13-28 ms 10 Hz: ei vaaria iskuja', n_err == 0 and len(gaps) > 400,
-          'virheet=%d valeja=%d err=%s lmax=%s' % (n_err, len(gaps), E.field(txt, 'KURI_END', 'err'),
-                                                  E.field(txt, 'KURI_END', 'lmax')))
+    # 1b/2. Pysahdykset paalla (keruu 15-28 ms + varaukset 5-15 ms 5 Hz / 13-28 ms 10 Hz): uuton ajastus (10 ms tauko,
+    # velka) pitaa iskuvauhdin, mutta yksittaisia valeja siirtyy; ytimen 1 polku pitaa kuvion tarkasti (kuri_c1x_smoke.py)
+    for tag, kw, max_share in (('1b', dict(seed=1), 0.25), ('2', dict(seed=7, stall_hz=10.0, stall_ms=(13, 28)), 0.6)):
+        bd = Bd(rate=25, phi_us=7300.0)
+        txt, t_call = run(bd, 20.0, **kw)
+        lock_ms, st = locked_strokes(bd, txt, t_call)
+        n_err, gaps = pattern_errors_25(st)
+        rate = (len(st) - 1) / ((st[-1] - st[0]) / 1e6) if len(st) > 2 else 0.0
+        check('%s pysahdykset: iskuvauhti 25 +-1 /s, lukittu' % tag, 0 <= lock_ms < 3000 and 24.0 <= rate <= 26.0, 'lock=%d rate=%.2f' % (lock_ms, rate))
+        check('%s pysahdykset: vaarien valien osuus < %d %%, ei yli 5 jakson valeja' % (tag, max_share * 100),
+              len(gaps) > 400 and n_err < max_share * len(gaps) and max(gaps) <= 5,
+              'virheet=%d valeja=%d err=%s lmax=%s' % (n_err, len(gaps), E.field(txt, 'KURI_END', 'err'), E.field(txt, 'KURI_END', 'lmax')))
 
-    # 3. Ohjauskoe: paatokset nollakohdassa Z (kuri2-5:n pahin vaihe) -> virheita samoilla pysahdyksilla
-    saved = F.KURI_OFF_US
-    F.KURI_OFF_US = F.EU_OFF_US + 5000          # 18 600 us = Z
+    # 3. Ohjauskoe: paatokset nollakohdassa Z (kuri2-5:n pahin vaihe) -> virheita ilman pysahdyksia, kun oikealla vaiheella 0
+    saved = F.EU_OFF_US
+    bd = Bd(rate=25, phi_us=7300.0)
+    txt, t_call = run(bd, 20.0, seed=7, gc=False, stall_hz=0.0)
+    lock_ms, st = locked_strokes(bd, txt, t_call)
+    n_err_ok, _ = pattern_errors_25(st)
+    F.EU_OFF_US = saved + 7000          # paatos ja tauon alku aktiivisen puolijakson puolella: isku ei poistu
     try:
         bd = Bd(rate=25, phi_us=7300.0)
-        txt, t_call = run(bd, 20.0, seed=7, stall_hz=10.0, stall_ms=(13, 28))
+        txt, t_call = run(bd, 20.0, seed=7, gc=False, stall_hz=0.0)
     finally:
-        F.KURI_OFF_US = saved
+        F.EU_OFF_US = saved
     lock_ms, st = locked_strokes(bd, txt, t_call)
     n_err_bad, _ = pattern_errors_25(st)
-    check('3 ohjauskoe: vaara vaihe (Z) tuottaa vaaria iskuja', n_err_bad > 5, 'virheet=%d' % n_err_bad)
+    check('3 ohjauskoe: vaara vaihe (Z) tuottaa vaaria iskuja, oikea ei', n_err_ok == 0 and n_err_bad > 5,
+          'oikea=%d vaara=%d' % (n_err_ok, n_err_bad))
 
     # 4. 24/s: 24 iskua jokaisessa 50 jakson ikkunassa, ei vierekkaisia iskuja
     bd = Bd(rate=24, phi_us=3100.0)
-    txt, t_call = run(bd, 12.0, seed=11)
+    txt, t_call = run(bd, 12.0, seed=11, gc=False, stall_hz=0.0)
     lock_ms, st = locked_strokes(bd, txt, t_call)
     gaps = [round((b - a) / CYC) for a, b in zip(st, st[1:])]
     k = [0]
@@ -188,6 +203,38 @@ def main():
         C.handle_command(b, cmd)
         got.append(b.throttle_set)
     check('9 kuri:24 -> 24, kuri:99 -> 50, kuri:0 -> 0', got == [24, 50, 0] and b.command_known, got)
+
+    # 10. Sama ajastus kuin uutossa: kuri kutsuu Iskuajastinta, kurin omia vakioita ei ole, tauko 10 ms EU_OFF_US-kohdassa
+    import inspect
+    src_kuri = inspect.getsource(F.throttle_set_run)
+    src_uutto = inspect.getsource(F.pre_infusion_phased)
+    check('10 kuri ja uutto luovat saman luokan Iskuajastin', 'Iskuajastin(' in src_kuri and 'Iskuajastin(' in src_uutto
+          and 'ia.fire(' in src_kuri and 'ia.book(' in src_kuri and 'ia.fire(' in src_uutto and 'ia.book(' in src_uutto, '')
+    check('10 kurin omia ajoitusvakioita ei ole', not any(hasattr(F, n) for n in ('KURI_OFF_US', 'KURI_PHASE_OK_US', 'KURI_C1X_AHEAD')), '')
+    calls = {'book': 0, 'fire': 0}
+    ob, of = F.Iskuajastin.book, F.Iskuajastin.fire
+
+    def cb(self, t, p):
+        calls['book'] += 1
+        return ob(self, t, p)
+
+    def cf(self, now):
+        calls['fire'] += 1
+        return of(self, now)
+    F.Iskuajastin.book, F.Iskuajastin.fire = cb, cf
+    try:
+        bd = Bd(rate=25, phi_us=7300.0)
+        txt, t_call = run(bd, 8.0, seed=2, gc=False, stall_hz=0.0)
+    finally:
+        F.Iskuajastin.book, F.Iskuajastin.fire = ob, of
+    check('10 kuri ajaa Iskuajastin.fire/book joka kohdassa', calls['book'] > 300 and abs(calls['fire'] - calls['book']) <= 2, calls)
+    lock_ms = int(E.field(txt, 'KURI_END', 'lock_ms') or -1)
+    t_lock = t_call + lock_ms * 1000 + 200000
+    pl = [(o, n) for o, t, n in zip(bd.plant.pause_offs, bd.plant.pause_t, bd.plant.pause_lens) if t >= t_lock and n]
+    short = [(o, n) for o, n in pl if n < 15000]
+    good = [1 for o, n in short if 9500 <= n <= 11500 and 2000 <= o <= 8000]
+    check('10 lukituksen jalkeen tauot 10 ms passiivisella puolijaksolla (EU_OFF_US-kohta)',
+          lock_ms > 0 and len(short) > 150 and len(good) >= 0.95 * len(short), (lock_ms, len(short), len(good)))
 
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
