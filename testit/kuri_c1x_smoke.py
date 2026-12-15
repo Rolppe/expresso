@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""kuri_c1x_smoke.py — kuristin ytimen 1 jonolla (V-3601, C1X-KURI-BRIEF.md).
+
+VAATIMUS: TILAUS-O, TILAUS-L, TILAUS-I, TILAUS-RELEET-ALAS, TILAUS-AUTONOMIA
+
+throttle_set_run c1x:1: kuvion paatokset kirjoitetaan ytimen 1 jonoon etukateen, joten simulaattorin automaattinen keruu
+ja toisen tehtavan varaukset eivat myohasta iskuja (ytimen 0 keruuikkuna hylattiin, V3601-GC-TULOS.md).
+Tarkistaa kuvioilla 25/50, 24/50 ja 3/50: err 0, ytimen 1 myohastymat 0, iskumaara = kuvion mukainen, hallittu keruu
+tapahtuu vain etumatkalla >= EU_C1X_GC_LEAD_US; kswp-askeleet, vahti, ei ydinta 1 -> vanha polku, purku.
+
+    python3 testit/kuri_c1x_smoke.py        RESULT: <n> failed, epanolla paluuarvo jos punaisia
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kuri_smoke as K   # noqa: E402
+import kswp_smoke as KS  # noqa: E402
+E, F, U, GC, CL = K.E, K.F, K.U, K.GC, K.E.CL
+CYC = K.CYC
+
+
+def c1x_bd(rate, **kw):
+    bd = K.Bd(rate=rate, **kw)
+    bd.temperature_sensor, bd.eu_c1x = E.C1Exec(), 1
+    return bd
+
+
+def lead_probe(bd, leads):
+    """Hallitun keruun etumatka: aikaisimman kirjoittamattoman kohdan hetki (viimeinen kirjoitettu + EU_MIN_SLOT_US) - nyt."""
+    ts = bd.temperature_sensor
+    orig = GC.collect
+
+    def collect():
+        x = ts.cx
+        if x[CL.CX_EW]:
+            last = ts.cx_ev[((x[CL.CX_EW] - 1) % CL.CX_NE) * 2]
+            leads.append(last + F.EU_MIN_SLOT_US - U.us)
+        orig()
+    GC.collect = collect
+    return orig
+
+
+def main():
+    fails = []
+
+    def check(name, cond, detail=''):
+        print('%s %s %s' % ('ok  ' if cond else 'FAIL', name, detail))
+        if not cond:
+            fails.append(name)
+
+    all_leads = []
+    for rate, seed, phi in ((25, 1, 7300.0), (24, 2, 3100.0), (3, 3, 11000.0), (25, 4, 2100.0)):
+        bd = c1x_bd(rate, phi_us=phi)
+        leads = []
+        orig = lead_probe(bd, leads)
+        try:
+            txt, t_call = K.run(bd, 20.0, seed=seed, stall_hz=10.0, stall_ms=(13, 28))
+        finally:
+            GC.collect = orig
+        all_leads += leads
+        tag = '%d/50 s%d' % (rate, seed)
+        ts = bd.temperature_sensor
+        check('%s c1x=1 KURI_START ja KURI_END' % tag, K.E.field(txt, 'KURI_START', 'c1x') == '1' and
+              K.E.field(txt, 'KURI_END', 'c1x') == '1', K.E.field(txt, 'KURI_END', 'reason'))
+        lock_ms, st = K.locked_strokes(bd, txt, t_call, settle_s=0.3)
+        check('%s lukittui' % tag, 0 <= lock_ms < 3000, lock_ms)
+        err = int(K.E.field(txt, 'KURI_END', 'err') or -1)
+        lmax = int(K.E.field(txt, 'KURI_END', 'lmax') or -1)
+        check('%s err = 0, ytimen 1 myohastymat 0, nalka 0' % tag,
+              err == 0 and ts.cx[CL.CX_LATE] == 0 and ts.cx[CL.CX_STARVE] == 0, 'err=%d lmax=%d' % (err, lmax))
+        # Iskumaara kuvion mukaan lukituksen jalkeen: N jaksoa x rate / 50 (+-1)
+        span = (st[-1] - st[0]) / CYC if len(st) > 1 else 0
+        want = (span + 1) * rate / 50.0
+        check('%s iskumaara = kuvion mukainen' % tag, len(st) > 10 and abs(len(st) - want) <= 1.5,
+              'iskuja=%d odotus=%.1f' % (len(st), want))
+        gaps = [round((b - a) / CYC) for a, b in zip(st, st[1:])]
+        if rate == 25:
+            check('%s kaikki iskuvalit 2 jaksoa' % tag, set(gaps) == {2}, sorted(set(gaps)))
+        elif rate == 24:
+            check('%s valit vain 2 tai 3 jaksoa' % tag, set(gaps) <= {2, 3}, sorted(set(gaps)))
+        else:
+            # 3/50: j*3//50 kasvaa joka 17. tai 16. jakso
+            check('%s valit 16-17 jaksoa' % tag, bool(gaps) and set(gaps) <= {16, 17}, sorted(set(gaps)))
+        check('%s hallittu keruu tapahtui, jokainen etumatkalla >= %d ms' % (tag, F.EU_C1X_GC_LEAD_US // 1000),
+              len(leads) > 10 and min(leads) >= F.EU_C1X_GC_LEAD_US, 'n=%d min=%.1f ms' % (len(leads), min(leads or [0]) / 1000))
+        check('%s releet ja ydin 1 pois, jono ei jaa paalle' % tag,
+              bd.pump.v == 0 and bd.solenoid.v == 0 and bd.mode == 'IDLE' and ts.cx_ok[0] == 0 and
+              ts.cx[CL.CX_ARMED] == 0 and E.C1X[0] is None and ts.cx_pin is None,
+              (bd.pump.v, bd.mode, ts.cx_ok[0], ts.cx[CL.CX_ARMED]))
+    print('CX_NE-etumatka ms (keruuhetkella): min %.1f max %.1f, n=%d, CX_NE=%d' % (
+        min(all_leads) / 1000, max(all_leads) / 1000, len(all_leads), CL.CX_NE))
+
+    # kswp-askeleet c1x:lla: KSWP_STEP-rivit, rate vaihtuu, reason=kswp_done
+    bd = c1x_bd(0, phi_us=7300.0, delta=0.3)
+    txt, _ = KS.run_steps(bd, [(10, 3000), (25, 3000), (40, 3000)], seed=2)
+    sl = KS.step_lines(txt)
+    check('kswp c1x: KSWP_STEP 10,25,40 ja kswp_done', [n for n, _ in sl] == [10, 25, 40] and
+          'KURI_END reason=kswp_done' in txt and K.E.field(txt, 'KURI_END', 'c1x') == '1',
+          (sl, K.E.field(txt, 'KURI_END', 'reason')))
+    gaps = [b - a for (_, a), (_, b) in zip(sl, sl[1:])]
+    check('kswp c1x: askeleet ~3 s valein', len(gaps) == 2 and all(2800 <= g <= 3400 for g in gaps), gaps)
+    check('kswp c1x: err 0 ja ydin 1 pois', K.E.field(txt, 'KURI_END', 'err') == '0' and E.C1X[0] is None and bd.pump.v == 0)
+
+    # Rajat c1x:lla: devsafe, ylipaine, kaukalo
+    bd = c1x_bd(25)
+    txt, _ = K.run(bd, 6.0, seed=3, devsafe_at=3.0)
+    check('c1x devsafe: reason ja purku', 'KURI_END reason=devsafe' in txt and bd.pump.v == 0 and E.C1X[0] is None)
+    bd = c1x_bd(25, delta=2.0, tau=3.0)
+    txt, _ = K.run(bd, 8.0, seed=3)
+    check('c1x ylipaine: reason=overpressure ja purku', 'KURI_END reason=overpressure' in txt and bd.pump.v == 0 and
+          E.C1X[0] is None and bd.temperature_sensor.cx_ok[0] == 0)
+    bd = c1x_bd(25, weight=730.0)
+    txt, _ = K.run(bd, 1.0, seed=3)
+    check('c1x kaukalo: ei KURI_STARTia, ydinta 1 ei kaynnistetty', 'KURI_END reason=tray' in txt and 'KURI_START' not in txt
+          and E.C1X[0] is None)
+
+    # Vahti kieltaa pumpun: reason=guard, fallback ei kaynnista
+    bd = c1x_bd(25, phi_us=7300.0)
+    bd.pump.guard = type('G', (), {'block': {'all'}, 'allow': lambda self, n: False, 'relays': {}})()
+    txt, _ = K.run(bd, 3.0, seed=3)
+    check('c1x vahti kieltaa: EU_C1X fail reason=guard, c1x=0, vanha polku, ydin 1 pois',
+          'EU_C1X fail reason=guard' in txt and K.E.field(txt, 'KURI_END', 'c1x') == '0' and E.C1X[0] is None and bd.pump.v == 0,
+          K.E.field(txt, 'KURI_END', 'reason'))
+
+    # Ei ydinta 1: EU_C1X fail, vanha polku loppuun
+    bd = K.Bd(rate=25, phi_us=7300.0)
+    bd.eu_c1x = 1
+    txt, _ = K.run(bd, 4.0, seed=3)
+    check('c1x ilman ydinta 1: EU_C1X fail reason=noc1, c1x=0, vanha polku', 'EU_C1X fail reason=noc1' in txt and
+          K.E.field(txt, 'KURI_START', 'c1x') == '0' and 'KURI_END reason=switch' in txt and bd.plant.strokes > 20)
+
+    print('RESULT: %d failed' % len(fails))
+    return 1 if fails else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

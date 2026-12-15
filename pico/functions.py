@@ -270,9 +270,11 @@ def _cx_put(x, ev, wt, ne, utime, t, on):
     return True
 
 
-def _c1x_next(utime, clock, s):
-    """Kohtaa s seuraava paatoskohta kellon seuraavasta reunasta, kuten vanhan polun slot, mutta nimellisesta kohdasta."""
-    n = utime.ticks_add(clock.edge(utime.ticks_add(s, round(clock.T) - EU_OFF_US)), EU_OFF_US)
+def _c1x_next(utime, clock, s, off=None):
+    """Kohtaa s seuraava paatoskohta kellon seuraavasta reunasta, kuten vanhan polun slot, mutta nimellisesta kohdasta.
+    off = kohta reunasta (oletus EU_OFF_US; kuristin antaa KURI_OFF_US:n)."""
+    if off is None: off = EU_OFF_US
+    n = utime.ticks_add(clock.edge(utime.ticks_add(s, round(clock.T) - off)), off)
     while utime.ticks_diff(n, s) < EU_MIN_SLOT_US:
         n = utime.ticks_add(n, round(clock.T))
     return n
@@ -3311,6 +3313,35 @@ KURI_SKIP_US = 2000          # raskas tyo vain ajallaan olleen paatoksen jalkeen
 
 
 KSWP_NOLOCK_MS = 15000       # kswp: ei lukitusta tassa ajassa -> ajo paattyy (askelajastin alkaa vasta lukituksesta)
+KURI_C1X_AHEAD = 4           # c1x: jonossa kasittelematta vahintaan nain monta tulevaa kohtaa (~80 ms; keruu EU_C1X_GC_LEAD_US 42 ms)
+
+
+def _kuri_on(j, rate):
+    """Kuvio: kohta j (lukituksesta tai askeleen alusta) iskee, jos j*rate//50 kasvaa. Molemmat polut kayttavat tata."""
+    return (j + 1) * rate // KURI_CYCLES > j * rate // KURI_CYCLES
+
+
+def _kuri_steps(steps, ks, start, phase_ok, utime):
+    """kswp-askelajastin (molemmat polut). ks = [rate, j, step_i, step_t0, step_end, KSWP_STEP-rivit]. Askelajastin alkaa
+    lukituksesta; uusi rate koskee ensimmaista viela kirjoittamatonta kohtaa (j nollataan). Palauttaa reasonin tai None."""
+    now_ms = utime.ticks_ms()
+    if ks[3] is None:
+        if phase_ok:
+            ks[3] = now_ms
+        elif utime.ticks_diff(now_ms, start) > KSWP_NOLOCK_MS:
+            return 'kswp_nolock'
+    if ks[3] is not None:
+        el = utime.ticks_diff(now_ms, ks[3])
+        while ks[2] < len(steps) and (ks[2] < 0 or el >= ks[4]):
+            ks[2] += 1
+            if ks[2] < len(steps):
+                ks[0] = min(KURI_CYCLES, max(1, int(steps[ks[2]][0])))
+                ks[4] = (ks[4] if ks[2] else 0) + steps[ks[2]][1]
+                ks[1] = 0
+                ks[5].append('KSWP_STEP n=%d t_ms=%d' % (ks[0], utime.ticks_diff(now_ms, start)))
+        if ks[2] >= len(steps):
+            return 'kswp_done'
+    return None
 
 
 async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, switch_on, steps=None):
@@ -3332,6 +3363,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     ja jokaisen askeleen alussa tulostuu KSWP_STEP n=<rate> t_ms=<ms ajon alusta>. Loppu: kswp_done / kswp_stop
     (tai raja: overpressure, tray, devsafe, kswp_nolock). Ilman stepsia kaytos on entinen."""
     from verkkokello import Verkkokello
+    import classes as CL      # ennen ytimen 1 viritysta: kylma tuonti viritetyn jonon aikana pysayttaisi ytimen 0
     pov = PcapOver()   # kahden nayttein saanto (VIAT-KORJAUS-2)
     RELAY_PUMP, RELAY_SOLENOID, RELAY_HEATER = brew_data.get_relays()
     sensor = brew_data.pressure_sensor.pressure_sensor
@@ -3345,9 +3377,12 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     clock = None
     jm = [0, 0, 0, 0]   # V-3601: iq, gc, pr (print), yld (sleep_ms(0)) enimmaiskesto us
     rate = min(KURI_CYCLES, max(1, int(getattr(brew_data, 'throttle_set', 25))))
-    step_i, step_t0, step_end = -1, None, 0
     if steps:
         rate = min(KURI_CYCLES, max(1, int(steps[0][0])))
+    # Kuvion tila (molemmat polut): rate, j (kohta askeleen alusta), askelajastin (step_i, step_t0, step_end), KSWP_STEP-rivit
+    ks = [rate, 0, -1, None, 0, []]
+    c1t, c1x = None, False       # ytimen 1 jono (c1x:1, ks. EU_C1X_*): jonon kohdat kirjoitetaan etukateen
+    guard = getattr(RELAY_PUMP, 'guard', None)
     start = utime.ticks_ms()
     tray_state, tray_reason = tray_guard_start(brew_data, utime)
     if tray_reason:
@@ -3355,6 +3390,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     else:
         brew_data.set_mode('KURI')
         relay = [False]
+        pump_out = RELAY_PUMP        # c1x: None, ydin 1 kaantaa pinnin ja set_relay vain kirjaa tilan
         # V-3601: jm = raskaan tyon enimmaiskesto lajeittain (us): iq, gc, pr (print), yld (sleep_ms(0))
         def jmax_note(k, ta):
             d = utime.ticks_diff(utime.ticks_us(), ta)
@@ -3363,41 +3399,153 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         def set_relay(on):
             if on != relay[0]:
                 relay[0] = on
-                RELAY_PUMP.value(1 if on else 0)
+                if pump_out is not None: pump_out.value(1 if on else 0)
                 if on: pump_ratio_calculator.set_pump_on()
                 else: pump_ratio_calculator.set_pump_off()
+
+        phase_ok, iq_due, gc_due, pr_due = False, False, False, False
+        cq, wslot, q_dl, c1_seen, smp, ts_, lag = [], 0, 0, 0, False, 0, 0
+        cx = cx_ok = cx_ev = cx_wt = cx_sm = None
+        cx_ne = cx_ns = i_sw = i_sr = i_late = i_lmax = i_starve = 0
+
+        def fill():
+            # c1x: kirjoita kohtia jonoon, kunnes kasittelemattomia on KURI_C1X_AHEAD. Ennen lukitusta jokaisessa on=1 ja
+            # aika T:n valein; lukituksen jalkeen kuvio ja kellon reuna + KURI_OFF_US. Palauttaa reasonin tai None.
+            nonlocal wslot, q_dl
+            while len(cq) < KURI_C1X_AHEAD:
+                if steps:
+                    r = _kuri_steps(steps, ks, start, phase_ok, utime)
+                    if r: return r
+                if phase_ok:
+                    on = _kuri_on(ks[1], ks[0])
+                    ks[1] += 1
+                    nxt = _c1x_next(utime, clock, wslot, KURI_OFF_US)
+                else:
+                    on = True
+                    nxt = utime.ticks_add(wslot, round(clock.T))
+                if not _cx_put(cx, cx_ev, cx_wt, cx_ne, utime, nxt, 1 if on else 0):
+                    return 'c1full'
+                # Vahti jokaisesta paalle-tapahtumasta (ajoraja ja pump_last_want, K4); kielto nollasi CX_OK:n (_trip)
+                if on and guard is not None and ('all' in guard.block or not guard.allow('pump')):
+                    cx_ok[0] = 0
+                cq.append((on, nxt))
+                wslot = nxt
+            # Aikaisin kirjoittamattoman kohdan hetki
+            q_dl = utime.ticks_add(wslot, EU_MIN_SLOT_US)
+            return None
+
+        async def heavy(tc, tst, gc_ok, y_ok):
+            # Yksi raskas tyo paatoskohdan jalkeen: kellon ikkunan sulku, hallittu keruu tai tulostus + asyncio-vuoro.
+            # Vanha polku: gc_ok = y_ok = paatos ajallaan; c1x: etumatka vahintaan EU_C1X_GC_LEAD_US / EU_C1X_YIELD_LEAD_US
+            nonlocal iq_due, gc_due, pr_due, windows, learned
+            if y_ok and iq_due:
+                iq_due = False
+                ta = utime.ticks_us()
+                res = clock.iq_close(tc, learn=True)
+                clock.iq_start(utime.ticks_us() if tst is None else tst)
+                jmax_note(0, ta)
+                if res is not None:
+                    windows += 1
+                    if res[3] == 0: learned += 1
+            elif gc_ok and gc_due:
+                gc_due = False
+                ta = utime.ticks_us()
+                gc.collect()
+                jmax_note(1, ta)
+            elif y_ok:
+                if ks[5]:
+                    ta = utime.ticks_us()
+                    print(ks[5].pop(0))
+                    jmax_note(2, ta)
+                elif pr_due:
+                    pr_due = False
+                    ta = utime.ticks_us()
+                    print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d' % (
+                        utime.ticks_diff(utime.ticks_ms(), start), p, p_filt, brew_data.get_weight() or 0.0,
+                        strokes, 1 if phase_ok else 0, clock.sd_us(tc), err, late_max, jm[0], jm[1], jm[2], jm[3]))
+                    jmax_note(2, ta)
+                ta = utime.ticks_us()
+                await asyncio.sleep_ms(0)
+                jmax_note(3, ta)
 
         try:
             RELAY_PUMP.value(0)
             _cycles, vent_bar = await _mcal_vent(brew_data, utime, asyncio, sensor, gain, offset)
-            print('KURI_START rate=%d off_us=%d wmax=%.0f w=%.1f vent_bar=%.2f' % (
-                rate, KURI_OFF_US, brew_data.get_weight_limit(), brew_data.get_weight(), vent_bar))
+            if getattr(brew_data, 'eu_c1x', 0) == 1:
+                c1t = await _c1x_start(brew_data, utime, asyncio, RELAY_PUMP, sensor)
+            c1x = c1t is not None
+            print('KURI_START rate=%d off_us=%d wmax=%.0f w=%.1f vent_bar=%.2f c1x=%d' % (
+                ks[0], KURI_OFF_US, brew_data.get_weight_limit(), brew_data.get_weight(), vent_bar, 1 if c1x else 0))
             # Venttiili ennen pumppua kuten klamp: paine nousee vain kuristimen kautta.
             RELAY_SOLENOID.value(1)
             gc.collect()
             t0 = utime.ticks_us()
             clock = Verkkokello(t0)
             clock.iq_start(t0)
-            set_relay(True)               # taysi sykli, kunnes kello on lukittu
             slot = utime.ticks_add(t0, 20000)
             next_s = t0
             cyc_s, cyc_n, p = 0.0, 0, 0.0
-            phase_ok, iq_due, gc_due, pr_due, j = False, False, False, False, 0
-            while True:
+            stop0 = None
+            if c1x:
+                pump_out = None
+                cx, cx_ok, cx_ev, cx_wt, cx_sm = c1t.cx, c1t.cx_ok, c1t.cx_ev, c1t.cx_wt, c1t.cx_samp
+                cx_ne, cx_ns = CL.CX_NE, CL.CX_NS
+                i_sw, i_sr, i_late, i_lmax, i_starve = CL.CX_SW, CL.CX_SR, CL.CX_LATE, CL.CX_LMAX, CL.CX_STARVE
+                # K4: CX_OK vain, jos vahti sallii pumpun (allow kaynnistaa myos 180 s:n ajorajan)
+                if guard is not None and ('all' in guard.block or not guard.allow('pump')):
+                    c1t.c1_off()
+                    print('EU_C1X fail reason=guard')
+                    c1x, pump_out, c1t = False, RELAY_PUMP, None
+                else:
+                    cx[i_sr] = cx[i_sw]               # vakautuksen aikaiset naytteet pois
+                    cx_ok[0] = 1
+                    if guard is not None: guard.relays['pump'].c1_ok = cx_ok
+                    # Pumppu heti paalle (taysi sykli, kunnes kello on lukittu); ensimmainen kohta jonoon, loput fill()
+                    _cx_put(cx, cx_ev, cx_wt, cx_ne, utime, utime.ticks_us(), 1)
+                    _cx_put(cx, cx_ev, cx_wt, cx_ne, utime, slot, 1)
+                    cq.append((True, slot))
+                    wslot = slot
+                    c1_seen = utime.ticks_us()
+                    cx[CL.CX_ARMED] = 1
+                    stop0 = fill()
+            set_relay(True)               # taysi sykli, kunnes kello on lukittu
+            while stop0 is None:
                 now = utime.ticks_us()
-                if utime.ticks_diff(slot, now) < PCAP_RATE_US:
-                    while utime.ticks_diff(slot, utime.ticks_us()) > 0:
-                        pass
-                    t = utime.ticks_us()
-                    lag = utime.ticks_diff(t, slot)
-                    # Paatos heti (seuraava Z): kaikki laskenta vasta taman jalkeen
-                    if phase_ok:
-                        on = (j + 1) * rate // KURI_CYCLES > j * rate // KURI_CYCLES
-                        j += 1
-                        if lag > late_max: late_max = lag
-                        if lag > KURI_ERR_US: err += 1
+                if c1x:
+                    # Seuraava rengasnayte: kohta kasitellaan ensimmaisen kohdan jalkeisen naytteen kohdalla
+                    due = False
+                    smp = cx[i_sr] != cx[i_sw]
+                    if smp:
+                        ts_ = cx_sm[(cx[i_sr] % cx_ns) * 2]
+                        due = utime.ticks_diff(ts_, slot) >= 0
+                        c1_seen = now
+                    elif utime.ticks_diff(now, c1_seen) > EU_C1X_DEAD_US:
+                        reason = 'c1dead'; break
+                else:
+                    due = utime.ticks_diff(slot, now) < PCAP_RATE_US
+                if due:
+                    if c1x:
+                        t = slot
+                        if cx[i_starve]:
+                            reason = 'starve'; break
+                        if cx_ok[0] == 0:
+                            reason = 'guard'; break
+                        # Kohdassa k toteutunut: jonon FIFO (ydin 1 kaantaa ajallaan); err/lmax ytimen 1 myohastymista
+                        on = cq.pop(0)[0]
+                        err, late_max = cx[i_late], cx[i_lmax]
                     else:
-                        on = True
+                        while utime.ticks_diff(slot, utime.ticks_us()) > 0:
+                            pass
+                        t = utime.ticks_us()
+                        lag = utime.ticks_diff(t, slot)
+                        # Paatos heti (seuraava Z): kaikki laskenta vasta taman jalkeen
+                        if phase_ok:
+                            on = _kuri_on(ks[1], ks[0])
+                            ks[1] += 1
+                            if lag > late_max: late_max = lag
+                            if lag > KURI_ERR_US: err += 1
+                        else:
+                            on = True
                     set_relay(on)
                     if on: strokes += 1
                     n_slot += 1
@@ -3419,78 +3567,68 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     if not phase_ok and 2.5 * clock.sd_us(t) < KURI_PHASE_OK_US:
                         phase_ok = True
                         lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
-                    if steps:
-                        now_ms = utime.ticks_ms()
-                        if step_t0 is None:
-                            if phase_ok:
-                                step_t0 = now_ms
-                            elif utime.ticks_diff(now_ms, start) > KSWP_NOLOCK_MS:
-                                reason = 'kswp_nolock'; break
-                        if step_t0 is not None:
-                            el = utime.ticks_diff(now_ms, step_t0)
-                            while step_i < len(steps) and (step_i < 0 or el >= step_end):
-                                step_i += 1
-                                if step_i < len(steps):
-                                    rate = min(KURI_CYCLES, max(1, int(steps[step_i][0])))
-                                    step_end = (step_end if step_i else 0) + steps[step_i][1]
-                                    j = 0
-                                    print('KSWP_STEP n=%d t_ms=%d' % (rate, utime.ticks_diff(now_ms, start)))
-                            if step_i >= len(steps):
-                                reason = 'kswp_done'; break
-                    if phase_ok:
-                        nxt = utime.ticks_add(clock.edge(utime.ticks_add(slot, round(clock.T) - KURI_OFF_US)), KURI_OFF_US)
-                        while utime.ticks_diff(nxt, slot) < EU_MIN_SLOT_US:
-                            nxt = utime.ticks_add(nxt, round(clock.T))
+                    if c1x:
+                        # Jonoon kohtia etukateen (kuvio, askeleet ja kellon reuna fill():ssa); seuraava kasiteltava = jonon alku
+                        r = fill()
+                        if r:
+                            reason = r; break
+                        slot = cq[0][1]
                     else:
-                        nxt = utime.ticks_add(slot, round(clock.T))
-                    slot = nxt
-                    # Yksi raskas tyo paatoskohdan jalkeen, vain jos paatos oli ajallaan (muuten seuraavassa kohdassa)
+                        if steps:
+                            r = _kuri_steps(steps, ks, start, phase_ok, utime)
+                            for ln in ks[5]: print(ln)
+                            del ks[5][:]
+                            if r:
+                                reason = r; break
+                        if phase_ok:
+                            nxt = utime.ticks_add(clock.edge(utime.ticks_add(slot, round(clock.T) - KURI_OFF_US)), KURI_OFF_US)
+                            while utime.ticks_diff(nxt, slot) < EU_MIN_SLOT_US:
+                                nxt = utime.ticks_add(nxt, round(clock.T))
+                        else:
+                            nxt = utime.ticks_add(slot, round(clock.T))
+                        slot = nxt
                     if n_slot % KURI_GC_SLOTS == 0:
                         gc_due = True
                     if n_slot % KURI_PRINT_SLOTS == 0:
                         pr_due = True
-                    if lag > KURI_SKIP_US:
-                        pass
-                    elif iq_due:
-                        iq_due = False
-                        ta = utime.ticks_us()
-                        res = clock.iq_close(t, learn=True)
-                        clock.iq_start(utime.ticks_us())
-                        jmax_note(0, ta)
-                        if res is not None:
-                            windows += 1
-                            if res[3] == 0: learned += 1
-                    elif gc_due:
-                        gc_due = False
-                        ta = utime.ticks_us()
-                        gc.collect()
-                        jmax_note(1, ta)
-                    else:
-                        if pr_due:
-                            pr_due = False
-                            ta = utime.ticks_us()
-                            print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d' % (
-                                utime.ticks_diff(utime.ticks_ms(), start), p, p_filt, brew_data.get_weight() or 0.0,
-                                strokes, 1 if phase_ok else 0, clock.sd_us(t), err, late_max, jm[0], jm[1], jm[2], jm[3]))
-                            jmax_note(2, ta)
-                        ta = utime.ticks_us()
-                        await asyncio.sleep_ms(0)
-                        jmax_note(3, ta)
+                    # Raskas tyo vain, kun aikaa on: vanha polku paatos ajallaan (myohastymat eivat kasaannu), c1x etumatka
+                    if c1x:
+                        ld = utime.ticks_diff(q_dl, utime.ticks_us())
+                        await heavy(ts_, ts_, ld >= EU_C1X_GC_LEAD_US, ld >= EU_C1X_YIELD_LEAD_US)
+                    elif lag <= KURI_SKIP_US:
+                        await heavy(t, None, True, True)
                     continue
-                if utime.ticks_diff(now, next_s) >= 0:
-                    next_s = utime.ticks_add(next_s, PCAP_RATE_US)
-                    if utime.ticks_diff(now, next_s) > 0: next_s = utime.ticks_add(now, PCAP_RATE_US)
-                    bar = gain * (sensor.read_u16() * PCAP_RAW_A + PCAP_RAW_B) + offset
+                if (c1x and smp and utime.ticks_diff(ts_, slot) < 0) or (not c1x and utime.ticks_diff(now, next_s) >= 0):
+                    if c1x:
+                        ri = cx[i_sr]
+                        ji = (ri % cx_ns) * 2
+                        tq, raw = cx_sm[ji], cx_sm[ji + 1]
+                        cx[i_sr] = ri + 1
+                    else:
+                        next_s = utime.ticks_add(next_s, PCAP_RATE_US)
+                        if utime.ticks_diff(now, next_s) > 0: next_s = utime.ticks_add(now, PCAP_RATE_US)
+                        tq, raw = now, sensor.read_u16()
+                    bar = gain * (raw * PCAP_RAW_A + PCAP_RAW_B) + offset
                     if bar > raw_max: raw_max = bar
                     if pov.hit(bar):
                         reason = 'overpressure'; break
                     cyc_s += bar; cyc_n += 1
-                    clock.iq_add(now, bar)
-                    if clock.iq_ready(now): iq_due = True
+                    clock.iq_add(tq, bar)
+                    if clock.iq_ready(tq): iq_due = True
+            if stop0: reason = stop0
         except Exception as e:
             reason = 'error'
             print('KURI_ERROR %s' % e)
         finally:
+            if c1t is not None:
+                # Ytimen 1 jonon tila ei jaa paalle: ensin lupa pois, sitten pinni ja toteuttaja (kuten uutto)
+                err, late_max = c1t.cx[CL.CX_LATE], c1t.cx[CL.CX_LMAX]
+                c1t.cx_ok[0] = 0
+                c1t.cx[CL.CX_ARMED] = 0
+                RELAY_PUMP.value(0)
+                c1t.c1_off()
+                c1t.cx_pin = None
+                if guard is not None: guard.relays['pump'].c1_ok = None
             RELAY_PUMP.value(0)
             relay[0] = False
             pump_ratio_calculator.set_pump_off()
@@ -3502,9 +3640,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             RELAY_SOLENOID.value(0)
     if clock is not None and learned:
         brew_data.mains_T_us = clock.T
-    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d win=%d learned=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d' % (
+    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d win=%d learned=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d' % (
         reason, p_filt, p_max, raw_max, strokes, lock_ms, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
-        utime.ticks_diff(utime.ticks_ms(), start)))
+        utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
         await asyncio.sleep_ms(50)
