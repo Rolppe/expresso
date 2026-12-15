@@ -3433,6 +3433,9 @@ KURI_SKIP_US = 2000          # raskas tyo vain ajallaan olleen paatoksen jalkeen
 
 
 KSWP_NOLOCK_MS = 15000       # kswp: ei lukitusta tassa ajassa -> ajo paattyy (askelajastin alkaa vasta lukituksesta)
+KURI_FULL_BAR = 4.0          # alkunosto: taysi sykli jatkuu lukituksen jalkeen, kunnes paine >= tama (kayttaja 15.12.2026:
+                             # "alkunostossa pitaa aina olla hetki pumppu taydella teholla, muuten taajuuskohdistus ei toimi")
+KURI_FULL_MS = 3000          # ... tai taytta tehoa on ajettu nain kauan (kahva irti: paine ei nouse); 9 barin kahvalla 4 -> 11 bar ~1,5 s
 
 
 def _kuri_on(j, rate):
@@ -3583,7 +3586,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     cx[CL.CX_ARMED] = 1
                 else:
                     c1x, c1t = False, None
-            ia.set_relay(True)            # taysi sykli, kunnes kello on lukittu
+            ia.set_relay(True)            # taysi sykli, kunnes kello on lukittu ja alkunosto tehty (KURI_FULL_*)
+            full_t0 = utime.ticks_ms()
             while stop0 is None:
                 now = utime.ticks_us()
                 due = ia.poll(now)
@@ -3617,7 +3621,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     tray_reason = tray_guard_check(brew_data, utime, tray_state)
                     if tray_reason:
                         reason = tray_reason; break
-                    if not phase_ok and 2.5 * clock.sd_us(t) < EU_PHASE_OK_US:
+                    if not phase_ok and 2.5 * clock.sd_us(t) < EU_PHASE_OK_US and (
+                            p >= KURI_FULL_BAR or utime.ticks_diff(utime.ticks_ms(), full_t0) >= KURI_FULL_MS):
                         phase_ok = True
                         lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
