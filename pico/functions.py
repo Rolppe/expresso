@@ -588,9 +588,10 @@ class Iskuajastin:
         else:
             self.removed += 1
             ok = False
-            if self.was_on:                # tauko alkoi; perakkainen poisto jatkaa samaa taukoa
+            if self.was_on or pump_next:
                 self.sd_t = sd_t = clock.sd_us(t)
                 ok = 2.5 * sd_t < EU_PHASE_OK_US
+            if self.was_on:
                 if ok: self.skips10 += 1
                 else: self.skips20 += 1
             if pump_next and ok:           # 10 ms tauko vain yksittaiseen poistoon; pidempi tauko paattyy kohtaan (K7)
