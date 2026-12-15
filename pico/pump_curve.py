@@ -8,7 +8,10 @@
 # PC_K_PULSED: talla laitteella pulssitettu pumppu (9-22 iskua/s) tuotti iskua kohden enemman kuin taulukko:
 # 8,0 bar 0,118 g/isku (n=9) ja 9,0 bar 0,100 g/isku (n=4) pidon lopussa (uutot 20.10.-2.11.2026, kaukalon nousu /
 # iskut). Koko uutosta EB_RAMP_DONE-rivista alkaen (V = iskujen stroke_ml(p) summa, k=1): paino ~ 1,165 x V + 1,5 g,
-# loppupaino ~ 1,165 x V + 7,6 g. Kertoimen syy auki (pumppuyksilo tai vaa'an vahvistus). Mitattu vain 8-9 barissa.
+# loppupaino ~ 1,165 x V + 7,6 g. Mitattu vain 8-9 barissa.
+# Syy pumppuyksilo (15.12.2026, w?): kuppi 289 g erillisella vaa'alla, keittimen vaa'alla 279,9-283,1 g, eli vaaka
+# lukee 2-3 % alakanttiin eika selita 16,5 %:a. Kerroin on keittimen vaa'an grammoissa, koska sita kaytetaan
+# kaukalon painon ennusteeseen (EB_PC w_est); todellinen pumpattu vesi ~1,19-1,20 x taulukko.
 #
 # PC_ML_TAB: iskun ml kertoimella PC_K_PULSED 0,1 barin valein 0-15 bar (151 arvoa), uuttosilmukkaan yksi haku iskua
 # kohden (TILAUS-O: ei silmukkaa jakson sisalla).
