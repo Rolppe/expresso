@@ -195,6 +195,22 @@ C.handle_command(bd, 'cal:full:start')
 check('cmd cal:full:start', bd.scale_cal.phase == 'full_empty')
 C.handle_command(bd, 'cal:cancel')
 check('cmd cal:cancel', bd.scale_cal.phase == 'idle')
+import io  # noqa: E402
+import contextlib  # noqa: E402
+s.raw_a, s.raw_b = 1610000, 98000
+bd.weight_a, bd.weight_b = 300.0, 200.0
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    r = C.handle_command(bd, 'w?')
+line = buf.getvalue().strip()
+check('cmd w? read-only', r is False and bd.tare_abs_g == 500.0 and bd.scale_cal.phase == 'idle')
+check('cmd w? fields', line.startswith('W abs=500.00 tare=500.00 g=0.00 a=300.00 b=200.00 raw_a=1610000 raw_b=98000')
+      and 'scale=2000.0000 cal=1 tray_ref=454.5' in line, line)
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    C.handle_command(types.SimpleNamespace(weight=None, tare_abs_g=None, scale_cal=None), 'w?')
+check('cmd w? without scale/reading', buf.getvalue().strip() == 'W abs=none tare=none g=none a=none b=none scale=none',
+      buf.getvalue())
 bd3 = types.SimpleNamespace(weight=500.0, tare_abs_g=None, scale_cal=None)
 try:
     C.handle_command(bd3, 'cal:quick:100')

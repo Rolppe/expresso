@@ -41,6 +41,10 @@ def handle_command(brew_data, command):
         import scalecal
         print('TARE %s abs=%s' % ('ok' if scalecal.tare(brew_data) else 'no_reading', brew_data.tare_abs_g))
         return False
+    if command == 'w?':
+        import scalecal
+        print(scalecal.info(brew_data))
+        return False
     if command.startswith('cal:'):
         sc = getattr(brew_data, 'scale_cal', None)
         if sc is None:

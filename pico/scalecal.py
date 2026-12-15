@@ -47,6 +47,25 @@ def weight_g(brew_data):
     return w - (getattr(brew_data, 'tare_abs_g', None) or 0.0)
 
 
+def info(brew_data):
+    """`w?`: read-only scale state on one line (EXPRESSO-PUMPPUKÄYRÄ 15.12.2026). `tray?` clips the water to
+    zero, so the absolute weight, the raw counts and the calibration were not readable from the serial line.
+    Uses the last sample of scale_poll_once; reads nothing from the HX711."""
+    def f(v, fmt='%.2f'):
+        return 'none' if v is None else fmt % v
+    out = 'W abs=%s tare=%s g=%s a=%s b=%s' % (
+        f(getattr(brew_data, 'weight', None)), f(getattr(brew_data, 'tare_abs_g', None)),
+        f(weight_g(brew_data) if hasattr(brew_data, 'weight') else None),
+        f(getattr(brew_data, 'weight_a', None)), f(getattr(brew_data, 'weight_b', None)))
+    sc = getattr(brew_data, 'scale_cal', None)
+    s = getattr(sc, 'scale', None)
+    if s is None:
+        return out + ' scale=none'
+    return out + ' raw_a=%d raw_b=%d off_a=%.1f off_b=%.1f trim_b=%.5f scale=%.4f cal=%d tray_ref=%.1f' % (
+        getattr(s, 'raw_a', 0), getattr(s, 'raw_b', 0), s.off_a, s.off_b, s.trim_b, s.scale,
+        1 if s.calibrated else 0, TRAY_REF_G)
+
+
 def zero_track(brew_data, alpha=0.05, deadband=0.25):
     """Zero tracking in IDLE mode: slowly creeps tare_abs_g when close to zero to cancel thermal drift."""
     tare = getattr(brew_data, 'tare_abs_g', None)

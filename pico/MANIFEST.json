@@ -36,8 +36,8 @@
   },
   {
     "name": "/commands.py",
-    "sha256": "05541cf6e355b30dd5739099bd5b91fc779e19db218e8f67b4d68a3e46e41ce7",
-    "size": 33384
+    "sha256": "97c708faf3bb039ceaa80bba7ee15e2d20e6529d44e3c26ae4b00b9a0a132f43",
+    "size": 33493
   },
   {
     "name": "/devsafe.py",
@@ -96,8 +96,8 @@
   },
   {
     "name": "/scalecal.py",
-    "sha256": "7c058f8a6bbf7003fb7b0bfcfb06e3933a31385dcfbac72d351b5f2db901e517",
-    "size": 11004
+    "sha256": "e9ca589d440ee61547cc2f6c47f9fb6043cd35a8619207bfe4624f8fefda9271",
+    "size": 12083
   },
   {
     "name": "/secrets.py",
