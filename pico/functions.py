@@ -3310,7 +3310,10 @@ KURI_PRINT_SLOTS = 10        # KURI-rivi joka 10. paatoskohdassa (~200 ms)
 KURI_SKIP_US = 2000          # raskas tyo vain ajallaan olleen paatoksen jalkeen: myohastymat eivat kasaannu
 
 
-async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, switch_on):
+KSWP_NOLOCK_MS = 15000       # kswp: ei lukitusta tassa ajassa -> ajo paattyy (askelajastin alkaa vasta lukituksesta)
+
+
+async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, switch_on, steps=None):
     """Kuristimen saatotila (kayttaja 28.9.2026, KAYTTAJAN-TIEDOT TILAUS-M): kun kuri:<n> on paalla, uuttonappi ajaa
     pumppua n iskua sekunnissa (1-50, tasaisesti 50 jaksolle) ilman paineensaatoa niin kauan kuin nappi on paalla, ja
     kayttaja kaantaa kuristimen annettuun paineeseen.
@@ -3322,7 +3325,12 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     mahtuu ~10 ms toleranssiin. err = paatokset yli KURI_ERR_US myohassa (voivat vaihtaa iskun).
 
     Alussa ja lopussa purkusykli (_mcal_vent, TILAUS-H): loukkuun jaanyt paine esti kuri4:n jalkeisen kaynnistyksen.
-    Rajat: kaukalovahti (wmax), raaka paine PCAP_OVER_BAR ja dev_safe; releen vartio toimii kuten aina. Lammitin pois."""
+    Rajat: kaukalovahti (wmax), raaka paine PCAP_OVER_BAR ja dev_safe; releen vartio toimii kuten aina. Lammitin pois.
+
+    steps (kswp:<s>:<n1>,<n2>,..., pumppukayran matriisi): lista (rate, ms). Silloin ajo ei tarvitse nappia: switch_on on
+    tosi kunnes kswp:stop. Askelajastin alkaa kellon lukituksesta (ennen sita taysi sykli), taajuus vaihtuu askeleen rajalla
+    ja jokaisen askeleen alussa tulostuu KSWP_STEP n=<rate> t_ms=<ms ajon alusta>. Loppu: kswp_done / kswp_stop
+    (tai raja: overpressure, tray, devsafe, kswp_nolock). Ilman stepsia kaytos on entinen."""
     from verkkokello import Verkkokello
     pov = PcapOver()   # kahden nayttein saanto (VIAT-KORJAUS-2)
     RELAY_PUMP, RELAY_SOLENOID, RELAY_HEATER = brew_data.get_relays()
@@ -3330,12 +3338,15 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     gain = brew_data.pressure_sensor.gain
     offset = brew_data.pressure_sensor.offset
     RELAY_HEATER.value(0)
-    reason = 'switch'
+    reason = 'switch' if steps is None else 'kswp_stop'
     p_filt = p_max = raw_max = 0.0
     strokes = err = late_max = windows = learned = n_slot = 0
     lock_ms = -1
     clock = None
     rate = min(KURI_CYCLES, max(1, int(getattr(brew_data, 'throttle_set', 25))))
+    step_i, step_t0, step_end = -1, None, 0
+    if steps:
+        rate = min(KURI_CYCLES, max(1, int(steps[0][0])))
     start = utime.ticks_ms()
     tray_state, tray_reason = tray_guard_start(brew_data, utime)
     if tray_reason:
@@ -3393,7 +3404,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     brew_data.pressure = p
                     brew_data.pressure_filtered = p_filt
                     if not switch_on():
-                        reason = 'switch'; break
+                        reason = 'switch' if steps is None else 'kswp_stop'; break
                     if brew_data.dev_safe:
                         reason = 'devsafe'; break
                     tray_reason = tray_guard_check(brew_data, utime, tray_state)
@@ -3403,6 +3414,24 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     if not phase_ok and 2.5 * clock.sd_us(t) < KURI_PHASE_OK_US:
                         phase_ok = True
                         lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
+                    if steps:
+                        now_ms = utime.ticks_ms()
+                        if step_t0 is None:
+                            if phase_ok:
+                                step_t0 = now_ms
+                            elif utime.ticks_diff(now_ms, start) > KSWP_NOLOCK_MS:
+                                reason = 'kswp_nolock'; break
+                        if step_t0 is not None:
+                            el = utime.ticks_diff(now_ms, step_t0)
+                            while step_i < len(steps) and (step_i < 0 or el >= step_end):
+                                step_i += 1
+                                if step_i < len(steps):
+                                    rate = min(KURI_CYCLES, max(1, int(steps[step_i][0])))
+                                    step_end = (step_end if step_i else 0) + steps[step_i][1]
+                                    j = 0
+                                    print('KSWP_STEP n=%d t_ms=%d' % (rate, utime.ticks_diff(now_ms, start)))
+                            if step_i >= len(steps):
+                                reason = 'kswp_done'; break
                     if phase_ok:
                         nxt = utime.ticks_add(clock.edge(utime.ticks_add(slot, round(clock.T) - KURI_OFF_US)), KURI_OFF_US)
                         while utime.ticks_diff(nxt, slot) < EU_MIN_SLOT_US:
@@ -3464,7 +3493,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         reason, p_filt, p_max, raw_max, strokes, lock_ms, windows, learned, err, late_max,
         utime.ticks_diff(utime.ticks_ms(), start)))
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
-    while switch_on():
+    while steps is None and switch_on():
         await asyncio.sleep_ms(50)
     brew_data.set_mode('IDLE')
 

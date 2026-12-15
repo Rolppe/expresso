@@ -432,6 +432,18 @@ def handle_command(brew_data, command):
             except Exception:
                 pass
 
+    elif command.startswith('kswp:'):
+        # Frequency sweep without the brew switch: kswp:<step s 3-30>:<n1>,<n2>,... (1-8 rates 1-50) | kswp:stop
+        arg = command.split(':', 1)[1]
+        if arg == 'stop':
+            brew_data.stop_kswp()
+        else:
+            try:
+                s_str, r_str = arg.split(':', 1)
+                brew_data.request_kswp(float(s_str), [int(r) for r in r_str.split(',')])
+            except Exception:
+                pass
+
     elif command.startswith('dev:'):
         # dev:safe = relays off and no heating/pumping until dev:resume (or reboot)
         if command == 'dev:safe':

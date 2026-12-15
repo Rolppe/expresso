@@ -163,7 +163,7 @@ def main():
     check('main.py: ei suoria testiajokutsuja dev_run:n ohi', not direct, str(direct))
     check('main.py: dev_run sammuttaa lammittimen',
           re.search(r'async def dev_run\(coro\):\s*\n\s*RELAY_HEATER\.value\(0\)', src) is not None)
-    check('main.py: 15 testikomentoa dev_run:n kautta', src.count('await dev_run(') == 15,   # +ystall (GC-UUTTO)
+    check('main.py: 16 testikomentoa dev_run:n kautta', src.count('await dev_run(') == 16,   # +ystall (GC-UUTTO), +kswp
           str(src.count('await dev_run(')))
 
     print('RESULT: %d failed' % len(fails))

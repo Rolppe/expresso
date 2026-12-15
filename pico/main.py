@@ -426,6 +426,26 @@ async def local_program(brew_data):
         
         
         # ============================================================================
+        # REMOTE FREQUENCY SWEEP (kswp:<s>:<n1>,<n2>,...) - throttle_set_run without the brew switch
+        # ============================================================================
+
+        kswp_req = brew_data.take_kswp_request()
+        if kswp_req and not (SWITCH_BREW.value() or SWITCH_WATER.value() or SWITCH_STEAM.value()):
+            kswp_steps = [(r, int(kswp_req[0] * 1000)) for r in kswp_req[1]]
+
+            def kswp_running():
+                # True until kswp:stop, dev:safe or any machine switch
+                if SWITCH_BREW.value() or SWITCH_WATER.value() or SWITCH_STEAM.value():
+                    return False
+                return not (brew_data.kswp_abort or brew_data.dev_safe)
+
+            from functions import throttle_set_run
+            await dev_run(throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, kswp_running,
+                                           steps=kswp_steps))
+            brew_data.note_activity(utime.ticks_ms(), 'kswp')
+
+
+        # ============================================================================
         # HOT WATER MODE - LOCAL PROGRAM
         # ============================================================================
 

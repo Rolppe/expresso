@@ -198,6 +198,8 @@ class BrewData:
         # Remote test shot (tshot:<s>) and development safe state (dev:safe)
         self.test_shot_request  = None      # seconds, queued by a command
         self.test_shot_abort    = False
+        self.kswp_request       = None      # (step_s, [rates]) queued by kswp:<s>:<n1>,<n2>,...
+        self.kswp_abort         = False
         self.dev_safe           = False
         # Remote pressure capture (pcap:<ms>): raw ADC waveform for mains-frequency analysis
         self.pcap_request       = None      # ms, queued by a command (200-2500)
@@ -834,10 +836,32 @@ class BrewData:
         self.test_shot_request = None
         self.test_shot_abort = True
 
+    def request_kswp(self, step_s, rates):
+        # kswp:<s>:<n1>,<n2>,... : step_s 3-30, 1-8 rates, each 1-50 (frequency sweep without the brew switch)
+        if self.dev_safe:
+            return False
+        step_s = float(step_s)
+        rates = [int(r) for r in rates]
+        if not (3.0 <= step_s <= 30.0) or not (1 <= len(rates) <= 8) or any(r < 1 or r > 50 for r in rates):
+            return False
+        self.kswp_request = (step_s, rates)
+        self.kswp_abort = False
+        return True
+
+    def take_kswp_request(self):
+        req = self.kswp_request
+        self.kswp_request = None
+        return req
+
+    def stop_kswp(self):
+        self.kswp_request = None
+        self.kswp_abort = True
+
     def set_dev_safe(self, enabled):
         self.dev_safe = enabled
         if enabled:
             self.stop_test_shot()
+            self.stop_kswp()
             self.pcal_request = None
             self.pcal_cancel = True
 
