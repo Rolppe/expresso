@@ -31,3 +31,9 @@ VAATIMUS: SIIRTO-RINNAKKAIS — yksi yhteinen ajastus, ei kurille omaa haaraa (S
 
 ## Raportti (enintään 6 riviä)
 muutetut tiedostot:rivit; rengaskokolaskelma; testit (nimi + exit + failed-luku); poikkeamat briefistä.
+
+## Tulos 15.12.2026 (Sonnet, ei committia; diff työpuussa: functions.py, esiuutto_smoke.py, kuri_c1x_smoke.py)
+- Vihreät: kuri, kuri_c1x, kswp, c1x_todennus, ystall. Rengas CX_NE 64, jono enintään 13 tapahtumaa.
+- Punaiset (ennen muutosta vihreät, /tmp/c1x4-*-base.log): c1x_lag C7 eb_coast diff 0,0152 > 0,015 s;
+  esiuutto 24 eb_coast 0,141 vs 0,126; esiuutto 24 kuristimen kääntö 0,6→0,2 kaistalle ka 1,52 s > 1,0 s.
+- Tulkinta: 80 ms etumatka hidastaa uuton paineensäätöä. Päätös käyttäjälle.
