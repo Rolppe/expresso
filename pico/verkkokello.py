@@ -55,6 +55,7 @@ class Verkkokello:
         self.r = SIGMA1 * SIGMA1 / N_WIN + SIGMAW * SIGMAW
         self.q = Q_D * Q_D
         self.iq_n = 0
+        self.last_amp, self.last_g = 0.0, -3
         self.amp_ref, self.gate_run, self.gated, self.rebased = None, 0, 0, 0
         self.p_ref, self.p_run, self.pgated = None, 0, 0
 
@@ -182,6 +183,7 @@ class Verkkokello:
         Q = self.iq_sq - mean * self.iq_ss
         amp = 2.0 * math.sqrt(I * I + Q * Q) / n
         self.iq_n = 0
+        self.last_amp, self.last_g = amp, -2   # KURI-lokiin (K7 iskuvaje): -2 = alle AMP_MIN
         if amp < AMP_MIN: return None
         ang = math.atan2(Q, I)
         z = ang * self.iq_T / (2 * math.pi) - LAG_US
@@ -191,5 +193,6 @@ class Verkkokello:
         if not learn:
             return (z, amp, mean, -1)   # vain lokiin (nousu, TILAUS-G): ei portteja, ei paivitysta
         g = self.accept(amp, mean)
+        self.last_g = g
         if g == 0: self.update(t_mid, z)
         return (z, amp, mean, g)

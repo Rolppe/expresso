@@ -3547,9 +3547,11 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                 elif pr_due:
                     pr_due = False
                     ta = utime.ticks_us()
-                    print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d' % (
+                    sd_p = clock.sd_us(tc)   # lock= nykytila, ei phase_ok-salpa (K7)
+                    print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d win=%d lrn=%d amp=%.3f g=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d' % (
                         utime.ticks_diff(utime.ticks_ms(), start), p, p_filt, brew_data.get_weight() or 0.0,
-                        ia.strokes, 1 if phase_ok else 0, clock.sd_us(tc), err, late_max, jm[0], jm[1], jm[2], jm[3]))
+                        ia.strokes, 1 if clock.locked(tc, sd_p) else 0, sd_p, err, late_max, windows, learned,
+                        clock.last_amp, clock.last_g, jm[0], jm[1], jm[2], jm[3]))
                     jmax_note(2, ta)
                 ta = utime.ticks_us()
                 await asyncio.sleep_ms(0)
