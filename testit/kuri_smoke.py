@@ -139,6 +139,17 @@ def main():
           (bd.pump.v, bd.solenoid.v, bd.mode))
     n_fw = int(E.field(txt, 'KURI_END', 'n') or -1)
     check('5 firmwaren n = mallin iskut (+-2)', abs(n_fw - bd.plant.strokes) <= 2, (n_fw, bd.plant.strokes))
+    # V-3601: jmax-kentta KURI_END- ja KURI-riveilla (iq, gc, pr, yld; us, kokonaislukuja >= 0)
+    import re as _re
+    jm_pat = r'jmax=iq:(\d+),gc:(\d+),pr:(\d+),yld:(\d+)'
+    end_line = next((l for l in txt.splitlines() if l.startswith('KURI_END')), '')
+    kuri_lines = [l for l in txt.splitlines() if l.startswith('KURI ')]
+    m_end = _re.search(jm_pat, end_line)
+    check('5 KURI_END sisaltaa jmax=iq:,gc:,pr:,yld:', m_end is not None, end_line[-80:])
+    check('5 KURI-rivit sisaltavat jmax-kentan', bool(kuri_lines) and all(_re.search(jm_pat, l) for l in kuri_lines),
+          (len(kuri_lines), kuri_lines[:1]))
+    check('5 jmax: yld mitattu (>0) ja ms-kentta yha jasentyy', m_end is not None and int(m_end.group(4)) > 0
+          and E.field(txt, 'KURI_END', 'ms') is not None, end_line[-60:])
 
     # 6. Raaka ylipaine: pumppu pois, reason=overpressure
     bd = Bd(rate=25, delta=2.0, tau=3.0)     # tasapaino 25 x 2 x 3 = 150 bar -> ylittaa 11 bar

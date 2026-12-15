@@ -3343,6 +3343,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     strokes = err = late_max = windows = learned = n_slot = 0
     lock_ms = -1
     clock = None
+    jm = [0, 0, 0, 0]   # V-3601: iq, gc, pr (print), yld (sleep_ms(0)) enimmaiskesto us
     rate = min(KURI_CYCLES, max(1, int(getattr(brew_data, 'throttle_set', 25))))
     step_i, step_t0, step_end = -1, None, 0
     if steps:
@@ -3354,6 +3355,10 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     else:
         brew_data.set_mode('KURI')
         relay = [False]
+        # V-3601: jm = raskaan tyon enimmaiskesto lajeittain (us): iq, gc, pr (print), yld (sleep_ms(0))
+        def jmax_note(k, ta):
+            d = utime.ticks_diff(utime.ticks_us(), ta)
+            if d > jm[k]: jm[k] = d
 
         def set_relay(on):
             if on != relay[0]:
@@ -3448,21 +3453,29 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         pass
                     elif iq_due:
                         iq_due = False
+                        ta = utime.ticks_us()
                         res = clock.iq_close(t, learn=True)
                         clock.iq_start(utime.ticks_us())
+                        jmax_note(0, ta)
                         if res is not None:
                             windows += 1
                             if res[3] == 0: learned += 1
                     elif gc_due:
                         gc_due = False
+                        ta = utime.ticks_us()
                         gc.collect()
+                        jmax_note(1, ta)
                     else:
                         if pr_due:
                             pr_due = False
-                            print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d' % (
+                            ta = utime.ticks_us()
+                            print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d' % (
                                 utime.ticks_diff(utime.ticks_ms(), start), p, p_filt, brew_data.get_weight() or 0.0,
-                                strokes, 1 if phase_ok else 0, clock.sd_us(t), err, late_max))
+                                strokes, 1 if phase_ok else 0, clock.sd_us(t), err, late_max, jm[0], jm[1], jm[2], jm[3]))
+                            jmax_note(2, ta)
+                        ta = utime.ticks_us()
                         await asyncio.sleep_ms(0)
+                        jmax_note(3, ta)
                     continue
                 if utime.ticks_diff(now, next_s) >= 0:
                     next_s = utime.ticks_add(next_s, PCAP_RATE_US)
@@ -3489,8 +3502,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             RELAY_SOLENOID.value(0)
     if clock is not None and learned:
         brew_data.mains_T_us = clock.T
-    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d win=%d learned=%d err=%d lmax=%d ms=%d' % (
-        reason, p_filt, p_max, raw_max, strokes, lock_ms, windows, learned, err, late_max,
+    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d win=%d learned=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d' % (
+        reason, p_filt, p_max, raw_max, strokes, lock_ms, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start)))
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
