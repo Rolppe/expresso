@@ -3527,6 +3527,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     unlocks = 0                  # lukituksen purut (2.5*sd >= EU_PHASE_LOSS_US)
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
+    mf0 = -1                     # K7d: vapaa keko (kt) ennen ajoa; loppuarvo KURI_RLAG-riville (mem_free 7 ms, ei silmukassa)
     clock = None
     jm = [0, 0, 0, 0]   # V-3601: iq, gc, pr (print), yld (sleep_ms(0)) enimmaiskesto us
     rate = min(KURI_CYCLES, max(1, int(getattr(brew_data, 'throttle_set', 25))))
@@ -3602,6 +3603,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             # Venttiili ennen pumppua kuten klamp: paine nousee vain kuristimen kautta.
             RELAY_SOLENOID.value(1)
             gc.collect()
+            mf0 = gc.mem_free() // 1024
             t0 = utime.ticks_us()
             clock = Verkkokello(t0)
             clock.iq_start(t0)
@@ -3754,8 +3756,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
     rlm, rls, rln = _rl_stat(rl_z)
-    print('KURI_RLAG med=%d sd=%d n=%d miss=%d isku_lrn=%d isku_pg=%d T_us=%.3f z=%s' % (
-        rlm, rls, rln, rl_miss, rl_lrn, rl_pg, clock.T if clock is not None else 0.0, ','.join(str(x) for x in rl_z)))
+    print('KURI_RLAG med=%d sd=%d n=%d miss=%d isku_lrn=%d isku_pg=%d mf=%d/%d T_us=%.3f z=%s' % (
+        rlm, rls, rln, rl_miss, rl_lrn, rl_pg, mf0, gc.mem_free() // 1024,
+        clock.T if clock is not None else 0.0, ','.join(str(x) for x in rl_z)))
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
         await asyncio.sleep_ms(50)

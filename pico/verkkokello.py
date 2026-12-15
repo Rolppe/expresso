@@ -73,6 +73,7 @@ class Verkkokello:
             self.ref = utime.ticks_add(self.ref, int(df)); self.frac -= df
 
     def _grow(self, m):
+        # Viitekaava (testit): ajonaikainen update ja sd_us laskevat saman ilman listoja.
         P = self.P
         F = [[1.0, m, m * m / 2.0], [0.0, 1.0, m], [0.0, 0.0, 1.0]]
         a = abs(m)
@@ -93,13 +94,36 @@ class Verkkokello:
         self.frac += m * self.T + self.d * m * m / 2.0
         self._norm()
         self.T += self.d * m
-        P = self._grow(m)
-        s = P[0][0] + (self.r if r is None else r)
-        K = [P[i][0] / s for i in range(3)]
-        self.frac += K[0] * z
+        # _grow(m) ja Kalman-paivitys ilman listoja (K7d starve 15.12.2026): iskuoppi kutsuu tata ~17/s, ja _grow:n
+        # ~20 listaa + generaattorit per kutsu tayttivat keon -> automaattinen gc (45 ms) iq_closessa. P paivitetaan
+        # paikallaan. Sama algebra kuin _grow:ssa (F = [[1,m,h],[0,1,m],[0,0,1]]); _grow jaa viitteeksi testeille.
+        P0, P1, P2 = self.P
+        h = m * m / 2.0
+        a = abs(m)
+        a2 = a * a; a3 = a2 * a; a4 = a3 * a
+        q = self.q
+        # FP = F P
+        f00 = P0[0] + m * P1[0] + h * P2[0]; f01 = P0[1] + m * P1[1] + h * P2[1]; f02 = P0[2] + m * P1[2] + h * P2[2]
+        f10 = P1[0] + m * P2[0]; f11 = P1[1] + m * P2[1]; f12 = P1[2] + m * P2[2]
+        f20, f21, f22 = P2[0], P2[1], P2[2]
+        # G = FP F^T + q Q
+        g00 = f00 + m * f01 + h * f02 + q * (a4 * a / 20.0)
+        g01 = f01 + m * f02 + q * (a4 / 8.0)
+        g02 = f02 + q * (a3 / 6.0)
+        g10 = f10 + m * f11 + h * f12 + q * (a4 / 8.0)
+        g11 = f11 + m * f12 + q * (a3 / 3.0)
+        g12 = f12 + q * (a2 / 2.0)
+        g20 = f20 + m * f21 + h * f22 + q * (a3 / 6.0)
+        g21 = f21 + m * f22 + q * (a2 / 2.0)
+        g22 = f22 + q * a
+        s = g00 + (self.r if r is None else r)
+        k0 = g00 / s; k1 = g10 / s; k2 = g20 / s
+        self.frac += k0 * z
         self._norm()
-        self.T += K[1] * z; self.d += K[2] * z
-        self.P = [[P[i][j] - K[i] * P[0][j] for j in range(3)] for i in range(3)]
+        self.T += k1 * z; self.d += k2 * z
+        P0[0] = g00 - k0 * g00; P0[1] = g01 - k0 * g01; P0[2] = g02 - k0 * g02
+        P1[0] = g10 - k1 * g00; P1[1] = g11 - k1 * g01; P1[2] = g12 - k1 * g02
+        P2[0] = g20 - k2 * g00; P2[1] = g21 - k2 * g01; P2[2] = g22 - k2 * g02
         if not (T_MIN <= self.T <= T_MAX):
             # Rajalla ulospain tyontava muutos nollataan (VKELLO_TRAJA, kayttajan paatos 23.9.2026).
             self.traja += 1
