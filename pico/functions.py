@@ -3497,6 +3497,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     p_filt = p_max = raw_max = 0.0
     strokes = err = late_max = windows = learned = n_slot = 0
     lock_ms = -1
+    unlocks = 0                  # lukituksen purut (2.5*sd > EU_PHASE_OK_US)
     clock = None
     jm = [0, 0, 0, 0]   # V-3601: iq, gc, pr (print), yld (sleep_ms(0)) enimmaiskesto us
     rate = min(KURI_CYCLES, max(1, int(getattr(brew_data, 'throttle_set', 25))))
@@ -3621,10 +3622,16 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     tray_reason = tray_guard_check(brew_data, utime, tray_state)
                     if tray_reason:
                         reason = tray_reason; break
-                    if not phase_ok and 2.5 * clock.sd_us(t) < EU_PHASE_OK_US and (
+                    # Lukitus seuraa kellon epavarmuutta molempiin suuntiin (K7 15.12.2026: lukittuna sd ajelehti 46 ms:iin
+                    # ja kuvio iski vaaraan kohtaan). Purku -> taysi sykli, jolloin kello oppii ja lukitus palaa.
+                    ph_ok = 2.5 * clock.sd_us(t) < EU_PHASE_OK_US
+                    if phase_ok and not ph_ok:
+                        phase_ok = False
+                        unlocks += 1
+                    elif not phase_ok and ph_ok and (
                             p >= KURI_FULL_BAR or utime.ticks_diff(utime.ticks_ms(), full_t0) >= KURI_FULL_MS):
                         phase_ok = True
-                        lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
+                        if lock_ms < 0: lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
                     if steps:
                         r = _kuri_steps(steps, ks, start, phase_ok, utime)
@@ -3694,8 +3701,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             RELAY_SOLENOID.value(0)
     if clock is not None and learned:
         brew_data.mains_T_us = clock.T
-    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d win=%d learned=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d' % (
-        reason, p_filt, p_max, raw_max, strokes, lock_ms, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
+    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d' % (
+        reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
