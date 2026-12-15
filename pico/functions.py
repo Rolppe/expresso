@@ -393,7 +393,7 @@ class Iskuajastin:
         self.cx_ne = self.cx_ns = self.i_sw = self.i_sr = self.i_late = self.i_starve = 0
         self.cq = []
         self.slot = self.slot1 = self.q_dl = self.ts = self.c1_seen = self.next_s = self.now = self.t = self.lag = 0
-        self.smp = self.dead = self.stalled = self.stroked = self.skip_late = self.was_on = False
+        self.smp = self.dead = self.stalled = self.stroked = self.skip_late = self.was_on = self.start = False
         self.cur = True
         self.qe = None
         self.pend_on = None
@@ -469,9 +469,12 @@ class Iskuajastin:
 
     def fire(self, now):
         """Paatoskohta: rele kaantyy edellisen paatoksen (pump_next) mukaan. Palauttaa reasonin ('starve', 'guard') tai None.
-        Asettaa t, lag, cur, was_on, skip_late, stalled."""
+        Asettaa t, lag, cur, was_on, start, skip_late, stalled. start = iskun alku: tama kohta iskee, edellinen ei.
+        (was_on on releen tila ennen kohtaa: lukittuna 10 ms tauko kaantaa releen paalle jo poistetussa kohdassa,
+        joten was_on ei erota iskun alkua, K7c.)"""
         u, clock = self.u, self.clock
         self.stalled = False
+        prev = self.cur
         if self.c1x:
             cx = self.cx
             self.t = self.slot
@@ -485,6 +488,7 @@ class Iskuajastin:
             # Kohdassa k toteutunut: jonon FIFO (ydin 1 kaantaa ajallaan; myohassa > CX_LATE_US = late)
             self.qe = qe = self.cq.pop(0)
             self.cur, self.was_on, self.skip_late = qe[0], qe[1], False
+            self.start = self.cur and not prev
             if cx[self.i_late] != self.late_c1:
                 self.late += cx[self.i_late] - self.late_c1
                 self.late_c1 = cx[self.i_late]
@@ -497,6 +501,7 @@ class Iskuajastin:
         # Rele heti: paatos tehtiin edellisessa kohdassa. Kaikki laskenta (myos sd_us:n 3x3-matriisit) vasta taman
         # jalkeen, jottei se viivasta tauon alkua vahdin ohi.
         self.cur, self.was_on = self.pump_next, self.relay
+        self.start = self.cur and not prev
         self.skip_late = not self.cur and self.was_on and lateness > EU_LATE_MAX_US
         if self.cur: self.set_relay(True)
         elif not self.skip_late: self.set_relay(False)
@@ -3655,7 +3660,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         phase_ok = True
                         if lock_ms < 0: lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
                     # Viiveloki: kuvion iskun alku (rele paalle tassa kohdassa), kun kello on lukittu
-                    if rl_t is None and phase_ok and ia.cur and not ia.was_on and sd_t < RL_SD_US and len(rl_z) < RL_MAX:
+                    if rl_t is None and phase_ok and ia.start and sd_t < RL_SD_US and len(rl_z) < RL_MAX:
                         rl_t, rl_e, rl_b = t, clock.edge(t), 99.0
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
                     if steps:
