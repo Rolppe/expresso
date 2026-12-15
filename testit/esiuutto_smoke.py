@@ -140,8 +140,10 @@ class Plant:
     0,19 vastaa hidasta vuotoa; yksiosainen malli ei toistanut jaksoa eika hajontaa."""
 
     def __init__(self, pump, delta=0.2, tau=0.8, lag_us=40000, phi_us=0.0, noise=0.02, fill_us=0, cyc_sd=0.0,
-                 delta_f=0.0, tau_f=0.08, gas_bar=None, c0=None, tau_sched=None, leak_n=None, turns=None, arm_bar=5.0):
+                 delta_f=0.0, tau_f=0.08, gas_bar=None, c0=None, tau_sched=None, leak_n=None, turns=None, arm_bar=5.0, ripple=None):
         self.pump, self.delta, self.tau, self.lag = pump, delta, tau, lag_us
+        # ripple: anturin iskuaaltoilun amplitudi (None = RIPPLE_AMP, 0 = ei aaltoilua; K7-tuplaus-mittari)
+        self.ripple = RIPPLE_AMP if ripple is None else ripple
         # c0: 8 barin malli (EXPRESSO-UUTTO-8BAR, testit/uutto8_sovitus.py). Jousto C(p) = c0 + 1/(1 + p)^2 (vakio + kaasu/
         # p_abs^2), kappa = C(p) / C(2,5): isku = delta / kappa ja vuodon aikavakio = tau x kappa, eli delta ja tau ovat
         # 2,5 barin arvot ja pidon tarve p / (50 delta tau) (jousto supistuu pois). c0 = None: vanha malli ennallaan.
@@ -241,7 +243,7 @@ class Plant:
     def bar(self, now):
         self.advance(now)
         ph = (now - self.phi) / (2 * HALF_US)
-        rip = RIPPLE_AMP * math.sin(2 * math.pi * (ph - RIPPLE_SHIFT_US / (2 * HALF_US))) if (self.eff and self.k % 2 == 1) else 0.0
+        rip = self.ripple * math.sin(2 * math.pi * (ph - RIPPLE_SHIFT_US / (2 * HALF_US))) if (self.eff and self.k % 2 == 1) else 0.0
         return self.p + self.pf + rip + self.cn + random.gauss(0.0, self.noise)
 
 

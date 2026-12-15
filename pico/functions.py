@@ -550,9 +550,11 @@ class Iskuajastin:
                     else: self.skips20 += 1
             # Kohta k+1 on jonossa. Sen 10 ms tauko paatetaan nyt, kun k+2:n paatos (pump_next) tiedetaan,
             # ja k+2 kirjoitetaan jonoon. Jokaisella kohdalla on tapahtuma (nalka = virhe).
+            # 10 ms tauko vain, kun rele oli paalla ennen poistettua kohtaa (qe[1]): pidempi tauko paattyy
+            # kohtaan, muuten esipaalle avaa 30 ms ikkunan ja SSR johtaa kaksi iskua (K7 tuplaus).
             qe = self.cq[0]
             gap = False
-            if not qe[0] and (qe[1] or pump_next):
+            if not qe[0] and qe[1]:
                 self.sd_t = sd_t = clock.sd_us(t)
                 qe[2] = 2.5 * sd_t < EU_PHASE_OK_US
                 gap = pump_next and qe[2]
@@ -584,15 +586,14 @@ class Iskuajastin:
             self.late += 1; self.strokes += 1; self.acc -= 1.0
             self.stroked = True
         else:
+            self.removed += 1
             ok = False
-            if self.was_on or pump_next:
+            if self.was_on:                # tauko alkoi; perakkainen poisto jatkaa samaa taukoa
                 self.sd_t = sd_t = clock.sd_us(t)
                 ok = 2.5 * sd_t < EU_PHASE_OK_US
-            self.removed += 1
-            if self.was_on:                # tauko alkoi; perakkainen poisto jatkaa samaa taukoa
                 if ok: self.skips10 += 1
                 else: self.skips20 += 1
-            if pump_next and ok:           # 10 ms tauko; muuten rele palaa seuraavassa kohdassa (20 ms)
+            if pump_next and ok:           # 10 ms tauko vain yksittaiseen poistoon; pidempi tauko paattyy kohtaan (K7)
                 self.pend_on = u.ticks_add(self.slot, EU_GAP_US)
 
         # Seuraava paatoskohta kellon seuraavasta reunasta. Vali mitataan nimelliseen kohtaan, jolle
