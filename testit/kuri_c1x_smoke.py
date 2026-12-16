@@ -70,6 +70,10 @@ def main():
         lmax = int(K.E.field(txt, 'KURI_END', 'lmax') or -1)
         check('%s err = 0, ytimen 1 myohastymat 0, nalka 0' % tag,
               err == 0 and ts.cx[CL.CX_LATE] == 0 and ts.cx[CL.CX_STARVE] == 0, 'err=%d lmax=%d' % (err, lmax))
+        # V-3601: lmax-kohdan indeksi ja ytimen 0 kirjoitusviive KURI_ENDissa (samat kuin EB_C1X:n lidx/lwr_us)
+        lidx, lwr = K.E.field(txt, 'KURI_END', 'lidx'), K.E.field(txt, 'KURI_END', 'lwr')
+        check('%s KURI_END lidx/lwr = ydin 1:n cx' % tag,
+              lidx == str(ts.cx[CL.CX_LIDX]) and lwr == str(ts.cx[CL.CX_LWR]), 'lidx=%s lwr=%s' % (lidx, lwr))
         # Lukituksen purku (6eabd81, K7): purun ajan taysi sykli (vali 1 jakso), sitten lukitus palaa. Kuvio
         # tarkistetaan purkujen valisissa lukituissa jaksoissa, joita on enintaan unl + 1 (V-3667).
         unl = int(K.E.field(txt, 'KURI_END', 'unl') or 0)

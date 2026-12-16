@@ -3570,6 +3570,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     reason = 'switch' if steps is None else 'kswp_stop'
     p_filt = p_max = raw_max = 0.0
     strokes = err = late_max = windows = learned = n_slot = 0
+    lidx = lwr = 0  # V-3601: lmax-kohdan indeksi ja ytimen 0 kirjoitusviive (c1x)
     lock_ms = -1
     unlocks = 0                  # lukituksen purut (2.5*sd >= EU_PHASE_LOSS_US)
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
@@ -3780,6 +3781,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             if c1t is not None:
                 # Ytimen 1 jonon tila ei jaa paalle: ensin lupa pois, sitten pinni ja toteuttaja (kuten uutto)
                 err, late_max = c1t.cx[CL.CX_LATE], c1t.cx[CL.CX_LMAX]
+                lidx, lwr = c1t.cx[CL.CX_LIDX], c1t.cx[CL.CX_LWR]
                 c1t.cx_ok[0] = 0
                 c1t.cx[CL.CX_ARMED] = 0
                 RELAY_PUMP.value(0)
@@ -3799,8 +3801,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             RELAY_SOLENOID.value(0)
     if clock is not None and learned:
         brew_data.mains_T_us = clock.T
-    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d' % (
-        reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
+    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d lidx=%d lwr=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d' % (
+        reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, lidx, lwr, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
     rlm, rls, rln = _rl_stat(rl_z)
     # K7e 16.12.2026: yhtena merkkijonona z-lista (~2,4 kt) kaatui MemoryErroriin ajon jalkeen (keko pirstoutunut),
