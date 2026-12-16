@@ -12,8 +12,11 @@
 # Syy pumppuyksilo (15.12.2026, w?): kuppi 289 g erillisella vaa'alla, keittimen vaa'alla 279,9-283,1 g, eli vaaka
 # lukee 2-3 % alakanttiin eika selita 16,5 %:a. Kerroin on keittimen vaa'an grammoissa, koska sita kaytetaan
 # kaukalon painon ennusteeseen (EB_PC w_est); todellinen pumpattu vesi ~1,19-1,20 x taulukko.
+# Kerroin riippuu paineesta (K7h 16.12.2026, k-porras.py, K7-iskuvaje-havainto.md): 4-8 bar k 1,13-1,21,
+# 1,4-2,4 bar 1,01-1,07 ja K0 0,5 bar 0,96-0,99. k_pulsed(p): PC_K_LOW kun p <= PC_K_P_LOW, PC_K_PULSED kun
+# p >= PC_K_P_HIGH, valilla suora.
 #
-# PC_ML_TAB: iskun ml kertoimella PC_K_PULSED 0,1 barin valein 0-15 bar (151 arvoa), uuttosilmukkaan yksi haku iskua
+# PC_ML_TAB: iskun ml kertoimella k_pulsed(p) 0,1 barin valein 0-15 bar (151 arvoa), uuttosilmukkaan yksi haku iskua
 # kohden (TILAUS-O: ei silmukkaa jakson sisalla).
 
 from array import array
@@ -21,7 +24,10 @@ from array import array
 PC_BAR = (0.0, 2.0, 4.0, 6.0, 7.0, 8.0, 10.0, 12.0, 14.0, 15.0)
 PC_CC_MIN = (650.0, 520.0, 420.0, 350.0, 330.0, 300.0, 210.0, 140.0, 60.0, 0.0)
 PC_MAINS_HZ = 50.0       # iskua/s taydella pumpulla
-PC_K_PULSED = 1.165      # kerroin stroke_ml:lle pulssitetulla pumpulla
+PC_K_PULSED = 1.165      # kerroin stroke_ml:lle pulssitetulla pumpulla, p >= PC_K_P_HIGH
+PC_K_LOW = 1.0           # kerroin, p <= PC_K_P_LOW
+PC_K_P_LOW = 2.5         # bar
+PC_K_P_HIGH = 4.0        # bar
 PC_W_OFS_G = 1.5         # paino ~ ml (RAMP_DONE:sta) + tama
 PC_W_END_OFS_G = 7.6     # loppupaino ~ ml (RAMP_DONE:sta) + tama
 
@@ -39,14 +45,23 @@ def flow_ml_min(p_bar):
 
 
 def stroke_ml(p_bar, k=1.0):
-    """Yhden iskun tilavuus (ml) paineessa p_bar. Pulssitetulle pumpulle k=PC_K_PULSED."""
+    """Yhden iskun tilavuus (ml) paineessa p_bar. Pulssitetulle pumpulle k=k_pulsed(p_bar)."""
     return flow_ml_min(p_bar) / (PC_MAINS_HZ * 60.0) * k
 
 
-PC_ML_TAB = array('f', [stroke_ml(i / 10.0, PC_K_PULSED) for i in range(151)])
+def k_pulsed(p_bar):
+    """Pulssitetun pumpun kerroin paineessa p_bar: PC_K_LOW .. PC_K_PULSED, valilla suora."""
+    if p_bar <= PC_K_P_LOW:
+        return PC_K_LOW
+    if p_bar >= PC_K_P_HIGH:
+        return PC_K_PULSED
+    return PC_K_LOW + (PC_K_PULSED - PC_K_LOW) * (p_bar - PC_K_P_LOW) / (PC_K_P_HIGH - PC_K_P_LOW)
+
+
+PC_ML_TAB = array('f', [stroke_ml(i / 10.0, k_pulsed(i / 10.0)) for i in range(151)])
 
 
 def stroke_ml_tab(p_bar):
-    """stroke_ml(p_bar, PC_K_PULSED) taulukosta lahimmasta 0,1 barista; alle 0 = 0 bar, yli 15 = 15 bar."""
+    """stroke_ml(p_bar, k_pulsed(p_bar)) taulukosta lahimmasta 0,1 barista; alle 0 = 0 bar, yli 15 = 15 bar."""
     i = int(p_bar * 10.0 + 0.5)
     return PC_ML_TAB[0 if i < 0 else (150 if i > 150 else i)]
