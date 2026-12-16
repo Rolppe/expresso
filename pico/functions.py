@@ -657,6 +657,30 @@ class Iskuajastin:
 # (laite an). Malli (smoke 19, keruu + 13-28 ms varaukset 5/s): ilman tata late 2-4 ja automaattisia keruita 11-13/ajo.
 
 
+def _pc_f_end(ts, ws, n, win_ms):
+    """EB_PC f_end: vaa'an w:n OLS-kulma g/s renkaan (16) naytteista, jotka ovat viimeiselta win_ms:lta. Alle 3
+    naytetta tai nolla-aikavali: None. Keskitetty summa (float32: vaakalukema satoja grammoja)."""
+    m = n if n < 16 else 16
+    if m < 3:
+        return None
+    t_last = ts[(n - 1) & 15]
+    k, st, sw = 0, 0.0, 0.0
+    for i in range(n - m, n):
+        j = i & 15
+        if t_last - ts[j] <= win_ms:
+            k += 1; st += ts[j]; sw += ws[j]
+    if k < 3:
+        return None
+    mt, mw = st / k, sw / k
+    sxy, sxx = 0.0, 0.0
+    for i in range(n - m, n):
+        j = i & 15
+        if t_last - ts[j] <= win_ms:
+            dt = ts[j] - mt
+            sxy += dt * (ws[j] - mw); sxx += dt * dt
+    return sxy / sxx * 1000.0 if sxx > 0.0 else None
+
+
 async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, keep_running=None, brew=False):
     # brew=True (bim:1, run_shot): esiuuton jalkeen vaiheet 3-4 samassa silmukassa; palauttaa (jaksot, pisin jakson
     # vali ms) vaiheista 3-4 run_shotin <label>_END-riville. brew=False: esiuutto kuten ennen, palauttaa None.
@@ -664,7 +688,9 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     from verkkokello import Verkkokello
     # Kaikki tuonnit tassa, ennen ytimen 1 viritysta (CX_ARMED): kylma tuonti viritetyn jonon aikana pysaytti ytimen 0
     # ~80 ms ja ydin 1 katkaisi uuton (EU_STARVE t_ms=13, bootin 1. uutto, UUTTO-STARVE-2026-12-14).
-    from pump_curve import PC_ML_TAB as pc_tab, PC_K_PULSED, PC_W_OFS_G, PC_W_END_OFS_G, PC_W_PRE_X
+    from pump_curve import (PC_ML_TAB as pc_tab, PC_K_PULSED, PC_W_OFS_G, PC_W_PRE_X, PC_TAIL_A, PC_TAIL_B,
+                            PC_TAIL_F_MAX, PC_TAIL_WIN_MS)
+    from array import array
     RELAY_PUMP, RELAY_SOLENOID, RELAY_HEATER = brew_data.get_relays()
     if keep_running is None:
         keep_running = brew_data.get_switch_brew().value
@@ -754,6 +780,8 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     # iskuista kuin _bh_add. Vain tieto: ei vaikuta ohjaukseen. Yksi taulukkohaku iskua kohden (TILAUS-O).
     pc = [0.0, 0.0, 0.0, None]                # ml koko uutto, ml RAMP_DONE:sta, ml esiuutto, kaukalon nousu g RAMP_DONEen
     brew_data.pump_ml = 0.0
+    # f_end (PC_TAIL_*): uuton vaakalukemat EU-rivien tahdissa (100 ms) renkaaseen, OLS-kulma vasta lopussa
+    pf_t, pf_w, pf_n = array('f', [0.0] * 16), array('f', [0.0] * 16), [0]
 
     def _bh_add(p):
         # Iskun lammitystarve us (BH_*): taytossa enintaan BH_FILL_MAX iskua, ellei kaukalo nouse (BH_FREE_G)
@@ -1079,6 +1107,9 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 if n_slot % EU_LOG_SLOTS == 0:
                     w = brew_data.get_weight()
                     f = brew_data.get_flow()
+                    if stage_b and w is not None:
+                        j = pf_n[0] & 15
+                        pf_t[j] = utime.ticks_diff(t, t0) / 1000.0; pf_w[j] = w; pf_n[0] += 1
                     out.append('EU %d %.2f %.2f %d %.2f %d p5=%.2f sd_us=%.0f rm=%d sk10=%d sk20=%d late=%d w=%s f=%s' % (
                         utime.ticks_diff(t, t0) // 1000, p, sp, 1 if ia.relay else 0, d, phase, p5,
                         clock.sd_us(t) if sd_t is None else sd_t, ia.removed, ia.skips10, ia.skips20, ia.late,
@@ -1263,8 +1294,12 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     # Esiuuton termi (PC_W_PRE_X): vain kun esiuutto pumppasi ja kaukalon nousu RAMP_DONEen tunnetaan (w_pre=-1: ei lukemaa)
     w_pre = pc[3] if pc[3] is not None else -1.0
     w_x = PC_W_PRE_X * max(0.0, pc[2] - w_pre) if pc[2] > 0.0 and pc[3] is not None else 0.0
-    print('EB_PC k=%.3f ml_all=%.1f ml_v=%.1f w_est=%.1f w_end_est=%.1f ml_pre=%.1f w_pre=%.1f w_est_pre=%.1f' % (
-        PC_K_PULSED, pc[0], pc[1], pc[1] + PC_W_OFS_G, pc[1] + PC_W_END_OFS_G, pc[2], w_pre, pc[1] + PC_W_OFS_G + w_x))
+    f_end = _pc_f_end(pf_t, pf_w, pf_n[0], PC_TAIL_WIN_MS)
+    w_est = pc[1] + PC_W_OFS_G
+    tail = PC_TAIL_A + PC_TAIL_B * min(PC_TAIL_F_MAX, max(0.0, f_end)) if f_end is not None else None
+    print('EB_PC k=%.3f ml_all=%.1f ml_v=%.1f w_est=%.1f w_end_est=%s ml_pre=%.1f w_pre=%.1f w_est_pre=%.1f f_end=%s' % (
+        PC_K_PULSED, pc[0], pc[1], w_est, '-' if tail is None else '%.1f' % (w_est + tail), pc[2], w_pre, w_est + w_x,
+        '-' if f_end is None else '%.2f' % f_end))
     await asyncio.sleep_ms(EU_PRINT_GAP_MS)
     if learned:
         brew_data.mains_T_us = clock.T      # kuri-kuvion jakso (TILAUS-M): viimeisin opittu verkkojakso

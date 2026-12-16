@@ -29,7 +29,14 @@ PC_K_LOW = 1.0           # kerroin, p <= PC_K_P_LOW
 PC_K_P_LOW = 2.5         # bar
 PC_K_P_HIGH = 4.0        # bar
 PC_W_OFS_G = 1.5         # paino ~ ml (RAMP_DONE:sta) + tama
-PC_W_END_OFS_G = 7.6     # loppupaino ~ ml (RAMP_DONE:sta) + tama
+# Loppupaino: pumpun sammuttua kaukaloon valuu viela tail = PC_TAIL_A + PC_TAIL_B * clamp(f_end, 0, PC_TAIL_F_MAX) g,
+# f_end = vaa'an w:n OLS-kulma (g/s) uuton viimeiselta PC_TAIL_WIN_MS:lta. w_end_est = w_est + tail. Sovitus 16.12.2026
+# kuudesta ajosta (kahvi, painekahva, diagnet; jaannos <= 1,5 g, OPV-havikkia ei kata; ESIUUTTO-LAITETESTI-20261216.md,
+# "Virtausriippuva jalkivalunta"). Korvasi vakion PC_W_END_OFS_G (7,6 g).
+PC_TAIL_A = 2.5
+PC_TAIL_B = 3.8
+PC_TAIL_F_MAX = 6.0      # g/s
+PC_TAIL_WIN_MS = 1000
 # Esiuutollinen ajo: esiuuton vedesta (ml_pre) se osa, joka ei ehtinyt kaukaloon ennen RAMP_DONEa (w_pre), tulee
 # uuton aikana osittain kaukaloon: w_est_pre = w_est + PC_W_PRE_X * (ml_pre - w_pre). Sovitus 16.12.2026 yhdesta
 # ajosta (ajo 2: ml_pre 8,7, w_pre 1,9, ylitys 3,2 g -> 0,47; ESIUUTTO-LAITETESTI-20261216.md). Vain EB_PC-tieto.
