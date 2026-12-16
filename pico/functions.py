@@ -664,7 +664,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     from verkkokello import Verkkokello
     # Kaikki tuonnit tassa, ennen ytimen 1 viritysta (CX_ARMED): kylma tuonti viritetyn jonon aikana pysaytti ytimen 0
     # ~80 ms ja ydin 1 katkaisi uuton (EU_STARVE t_ms=13, bootin 1. uutto, UUTTO-STARVE-2026-12-14).
-    from pump_curve import PC_ML_TAB as pc_tab, PC_K_PULSED, PC_W_OFS_G, PC_W_END_OFS_G
+    from pump_curve import PC_ML_TAB as pc_tab, PC_K_PULSED, PC_W_OFS_G, PC_W_END_OFS_G, PC_W_PRE_X
     RELAY_PUMP, RELAY_SOLENOID, RELAY_HEATER = brew_data.get_relays()
     if keep_running is None:
         keep_running = brew_data.get_switch_brew().value
@@ -752,7 +752,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     bh_fill = [0, False, False]               # tayton iskut, paine noussut, vapaa virtaus (kaukalo nousee)
     # EB_PC (EXPRESSO-PUMPPUKAYRA): pumpattu ml uutossa (stage_b) ja tavoitepaineesta (RAMP_DONE) eteenpain samoista
     # iskuista kuin _bh_add. Vain tieto: ei vaikuta ohjaukseen. Yksi taulukkohaku iskua kohden (TILAUS-O).
-    pc = [0.0, 0.0]                           # ml koko uutto, ml RAMP_DONE:sta
+    pc = [0.0, 0.0, 0.0, None]                # ml koko uutto, ml RAMP_DONE:sta, ml esiuutto, kaukalon nousu g RAMP_DONEen
     brew_data.pump_ml = 0.0
 
     def _bh_add(p):
@@ -777,6 +777,9 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
             pc[0] += x
             if ramp_done: pc[1] += x
             brew_data.pump_ml = pc[0]
+        else:
+            i = int(p * 10.0 + 0.5)
+            pc[2] += pc_tab[0 if i < 0 else (150 if i > 150 else i)]
     eb_coast = getattr(brew_data, 'eb_coast_s', EB_COAST_S0)
     eb_x = getattr(brew_data, 'eb_x', 0.0)
     eb_g = getattr(brew_data, 'eb_g', 0.0)
@@ -956,6 +959,9 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         # (uuttoasento, purku 0,08 s) nostaa p5:n hetkeksi tavoitteeseen, ja pito alkoi transientista
                         if not ramp_done and not coast_open and p5 >= target - EU_HOLD_TOL_BAR:
                             ramp_done = True
+                            if stage_b and bh_w0 is not None:
+                                w_rd = _bh_tray(brew_data, utime)
+                                if w_rd is not None: pc[3] = w_rd - bh_w0
                             out.append('%s_RAMP_DONE t_ms=%d p=%.2f sp=%.2f' % (tag, utime.ticks_diff(t, t0) // 1000, p5, sp))
                         sp = target if ramp_done else ramp_base + ramp_r * utime.ticks_diff(t, ramp_t) / 1e6
                         if sp >= target:
@@ -1254,8 +1260,11 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     print('EB_END reason=%s max=%.2f over=%.2f hold_n=%d hold_mean=%.3f hold_sd=%.3f strokes=%d rm=%d sk10=%d sk20=%d late=%d miss=%d' % (
         reason, p_max, rise_max - target, h_n, mean, sd, ia.strokes, ia.removed, ia.skips10, ia.skips20, ia.late, ia.miss))
     await asyncio.sleep_ms(EU_PRINT_GAP_MS)
-    print('EB_PC k=%.3f ml_all=%.1f ml_v=%.1f w_est=%.1f w_end_est=%.1f' % (
-        PC_K_PULSED, pc[0], pc[1], pc[1] + PC_W_OFS_G, pc[1] + PC_W_END_OFS_G))
+    # Esiuuton termi (PC_W_PRE_X): vain kun esiuutto pumppasi ja kaukalon nousu RAMP_DONEen tunnetaan (w_pre=-1: ei lukemaa)
+    w_pre = pc[3] if pc[3] is not None else -1.0
+    w_x = PC_W_PRE_X * max(0.0, pc[2] - w_pre) if pc[2] > 0.0 and pc[3] is not None else 0.0
+    print('EB_PC k=%.3f ml_all=%.1f ml_v=%.1f w_est=%.1f w_end_est=%.1f ml_pre=%.1f w_pre=%.1f w_est_pre=%.1f' % (
+        PC_K_PULSED, pc[0], pc[1], pc[1] + PC_W_OFS_G, pc[1] + PC_W_END_OFS_G, pc[2], w_pre, pc[1] + PC_W_OFS_G + w_x))
     await asyncio.sleep_ms(EU_PRINT_GAP_MS)
     if learned:
         brew_data.mains_T_us = clock.T      # kuri-kuvion jakso (TILAUS-M): viimeisin opittu verkkojakso

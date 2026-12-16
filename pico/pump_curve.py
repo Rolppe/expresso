@@ -30,6 +30,10 @@ PC_K_P_LOW = 2.5         # bar
 PC_K_P_HIGH = 4.0        # bar
 PC_W_OFS_G = 1.5         # paino ~ ml (RAMP_DONE:sta) + tama
 PC_W_END_OFS_G = 7.6     # loppupaino ~ ml (RAMP_DONE:sta) + tama
+# Esiuutollinen ajo: esiuuton vedesta (ml_pre) se osa, joka ei ehtinyt kaukaloon ennen RAMP_DONEa (w_pre), tulee
+# uuton aikana osittain kaukaloon: w_est_pre = w_est + PC_W_PRE_X * (ml_pre - w_pre). Sovitus 16.12.2026 yhdesta
+# ajosta (ajo 2: ml_pre 8,7, w_pre 1,9, ylitys 3,2 g -> 0,47; ESIUUTTO-LAITETESTI-20261216.md). Vain EB_PC-tieto.
+PC_W_PRE_X = 0.47
 
 
 def flow_ml_min(p_bar):
