@@ -111,9 +111,7 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
         controller.update(pressure, target)
         brew_data.pressure_filtered = controller.filtered
 
-        drop_allowed = not build_up or utime.ticks_diff(now, ramp_start) >= 3000
-        if drop_allowed and getattr(brew_data, 'get_pre_infusion_trigger_mode', lambda: False)() and \
-                getattr(getattr(brew_data, 'tray_scale', None), 'drop_detected', lambda: False)():
+        if first_drop_trigger(brew_data, hold_start is not None):
             print('PI_TRIGGER reason=first_drop')
             break
 
@@ -365,6 +363,14 @@ BH_HOT_C = 3.0       # kattila nain paljon yli tavoitteen: ei iskulammitysta (ho
 # Pisaratunnistuksen viritys pidon alussa: pumpun siirtyminen pulssitukseen liikuttaa vaakaa +-0,3-1 g noin sekunnin
 # (uutot 20.-24.10.2026), joten perustaso seuraa lukemaa tama aika ennen tunnistusta. 12 naytteen ikkuna ~1 s.
 DROP_ARM_BLANK_MS = 1200
+
+
+def first_drop_trigger(brew_data, in_hold):
+    """Pisaralaukaisu (pim:0 ja pim:1): sallitaan vain pidossa. Nosto- ja ramppivaiheen 3 s -saanto laukesi
+    vaa'an asettumisesta ennen pitoa (TIPPATUNNISTUS 14.12.2026); pidon raja on DROP_RATE_HOLD_G (scale.py)."""
+    if not in_hold or not getattr(brew_data, 'get_pre_infusion_trigger_mode', lambda: False)():
+        return False
+    return getattr(getattr(brew_data, 'tray_scale', None), 'drop_detected', lambda: False)()
 EB_RATIO_MS = 1000           # set_pump_ratio 1 s valein kuten vanhassa uuttosilmukassa
 
 
@@ -827,10 +833,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 if (hold_t is None or utime.ticks_diff(t, hold_t) < EU_OVER_MS * 1000) and p5 > rise_max:
                     rise_max = p5
                 scale_obj = getattr(brew_data, 'tray_scale', None)
-                drop_allowed = hold_t is not None   # vain pidossa: 3 s -saanto laukesi vaa'an asettumisesta (TIPPATUNNISTUS)
-                drop_trig = (not stage_b and drop_allowed and
-                             getattr(brew_data, 'get_pre_infusion_trigger_mode', lambda: False)() and
-                             getattr(scale_obj, 'drop_detected', lambda: False)())
+                drop_trig = not stage_b and first_drop_trigger(brew_data, hold_t is not None)
                 if (end_t is not None and utime.ticks_diff(t, end_t) >= 0) or drop_trig:
                     reason = 'drop' if drop_trig else 'done'
                     if not brew: break

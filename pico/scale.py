@@ -382,7 +382,7 @@ class Scale:
 DROP_RATE_G = 1.4
 # Paineen pidossa (TIPPATUNNISTUS 14.12.2026): 2 barin esiuuton pisaravirtaus on 0,3-0,9 g/s, joten 1,4 g/s ei laukea
 # koskaan. Pidossa paine on vakio eika vaaka enaa taivu, ja perustaso lukitaan uudelleen pidon alussa
-# (DROP_ARM_BLANK_MS), joten pidon raja on matalampi. Laukaisu sallitaan vain pidossa (functions.py drop_allowed).
+# (DROP_ARM_BLANK_MS), joten pidon raja on matalampi. Laukaisu sallitaan vain pidossa (functions.py first_drop_trigger).
 DROP_RATE_HOLD_G = 0.25
 DROP_RATE_MS = 1000
 DROP_RATE_N = 16            # renkaan pituus: 1 s + marginaali vaa'an ~10 Hz:n naytevalilla

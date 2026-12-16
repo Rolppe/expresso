@@ -230,6 +230,13 @@ def test_shot_trigger_transition():
         scale.drop_detector.feed(200.05 + 0.4 * (t - 3400) / 1000.0, now_ms=t)
     check('X9 0.4 g/s drip in hold triggers', scale.drop_detected() is True)
 
+    # X10-X12: sama laukaisusaanto pim:0- ja pim:1-polulle (functions.first_drop_trigger)
+    bd = types.SimpleNamespace(tray_scale=scale, get_pre_infusion_trigger_mode=lambda: True)
+    check('X10 detected drop before hold -> no trigger', functions.first_drop_trigger(bd, False) is False)
+    check('X11 detected drop in hold -> trigger', functions.first_drop_trigger(bd, True) is True)
+    bd.get_pre_infusion_trigger_mode = lambda: False
+    check('X12 trigger mode off -> no trigger', functions.first_drop_trigger(bd, True) is False)
+
 if __name__ == '__main__':
     test_defaults_and_clamping()
     test_commands()
