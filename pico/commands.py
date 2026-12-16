@@ -438,11 +438,14 @@ def handle_command(brew_data, command):
         if arg == 'stop':
             brew_data.stop_kswp()
         else:
+            # Acknowledge every request (V-3815): a rejection used to be silent, so a sweep that never
+            # started looked the same as a lost serial line
             try:
                 s_str, r_str = arg.split(':', 1)
-                brew_data.request_kswp(float(s_str), [int(r) for r in r_str.split(',')])
+                rej = brew_data.request_kswp(float(s_str), [int(r) for r in r_str.split(',')])
             except Exception:
-                pass
+                rej = 'parse'
+            print('KSWP_REJ %s' % rej if rej else 'KSWP_OK')
 
     elif command.startswith('dev:'):
         # dev:safe = relays off and no heating/pumping until dev:resume (or reboot)

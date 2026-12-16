@@ -839,16 +839,17 @@ class BrewData:
         self.test_shot_abort = True
 
     def request_kswp(self, step_s, rates):
-        # kswp:<s>:<n1>,<n2>,... : step_s 3-30, 1-8 rates, each 1-50 (frequency sweep without the brew switch)
+        # kswp:<s>:<n1>,<n2>,... : step_s 3-30, 1-8 rates, each 1-50 (frequency sweep without the brew switch).
+        # Returns None when queued, otherwise the rejection reason (commands.py prints KSWP_REJ <reason>, V-3815)
         if self.dev_safe:
-            return False
+            return 'devsafe'
         step_s = float(step_s)
         rates = [int(r) for r in rates]
         if not (3.0 <= step_s <= 30.0) or not (1 <= len(rates) <= 8) or any(r < 1 or r > 50 for r in rates):
-            return False
+            return 'range'
         self.kswp_request = (step_s, rates)
         self.kswp_abort = False
-        return True
+        return None
 
     def take_kswp_request(self):
         req = self.kswp_request

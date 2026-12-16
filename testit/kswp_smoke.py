@@ -141,6 +141,20 @@ def main():
     C.handle_command(b, 'kswp:5:25')
     b.set_dev_safe(True)
     check('6 dev:safe peruu jonossa olevan', b.kswp_request is None and b.kswp_abort is True)
+    # V-3815: jokainen kswp-pyynto kuitataan (KSWP_OK / KSWP_REJ <syy>), hylkays ei ole hiljainen
+    import io, contextlib
+    def ack(c):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            C.handle_command(b, c)
+        b.take_kswp_request()
+        return out.getvalue().strip()
+    b.dev_safe = False
+    acks = [ack('kswp:3:25'), ack('kswp:2:25'), ack('kswp:5:x')]
+    b.dev_safe = True
+    acks.append(ack('kswp:5:25'))
+    b.dev_safe = False
+    check('6 kuittaus OK/range/parse/devsafe', acks == ['KSWP_OK', 'KSWP_REJ range', 'KSWP_REJ parse', 'KSWP_REJ devsafe'], acks)
 
     # 7. KSWP-UUTTOAJASTUS: kswp-polku kutsuu samaa ajastusta (Iskuajastin.fire/book) kuin uutto ja tekee 10 ms tauon
     # EU_OFF_US-kohdassa (passiivisella puolijaksolla, poistaa iskun); kurin omaa ajastusta ei ole

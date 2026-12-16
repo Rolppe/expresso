@@ -430,7 +430,10 @@ async def local_program(brew_data):
         # ============================================================================
 
         kswp_req = brew_data.take_kswp_request()
-        if kswp_req and not (SWITCH_BREW.value() or SWITCH_WATER.value() or SWITCH_STEAM.value()):
+        if kswp_req and (SWITCH_BREW.value() or SWITCH_WATER.value() or SWITCH_STEAM.value()):
+            print('KSWP_REJ switch')    # V-3815: a machine switch drops the queued sweep; say so
+        elif kswp_req:
+            print('KSWP_START s=%g n=%s' % (kswp_req[0], ','.join(str(r) for r in kswp_req[1])))
             kswp_steps = [(r, int(kswp_req[0] * 1000)) for r in kswp_req[1]]
 
             def kswp_running():
