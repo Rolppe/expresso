@@ -3577,6 +3577,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     lock_ms = -1
     unlocks = 0                  # lukituksen purut (2.5*sd >= EU_PHASE_LOSS_US)
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
+    rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
     mf0 = -1                     # K7d: vapaa keko (kt) ennen ajoa; loppuarvo KURI_RLAG-riville (mem_free 7 ms, ei silmukassa)
     clock = None
@@ -3719,8 +3720,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     # Iskuoppi + viiveloki: kuvion iskun alku (rele paalle tassa kohdassa). Kello oppii jokaisesta
                     # kuvion iskusta (K7 vaihe 2); viiveloki vain kellon ollessa lukittu (sd < RL_SD_US).
                     if rl_t is None and phase_ok and ia.start:
-                        rl_t, rl_e, rl_b = t, clock.edge(t), 99.0
-                        rl_log = sd_t < RL_SD_US and len(rl_z) < RL_MAX
+                        rl_t, rl_e, rl_b, rl_g = t, clock.edge(t), 99.0, ia.was_on
+                        rl_log = sd_t < RL_SD_US and len(rl_z) + len(rl_zg) < RL_MAX
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
                     if steps:
                         r = _kuri_steps(steps, ks, start, phase_ok, utime)
@@ -3772,7 +3773,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                             if bar < rl_b:
                                 rl_b = bar
                             elif bar > rl_b + RL_RISE_BAR:
-                                if rl_log: rl_z.append(utime.ticks_diff(tq, rl_e))
+                                if rl_log: (rl_zg if rl_g else rl_z).append(utime.ticks_diff(tq, rl_e))
                                 if clock.isku(rl_t, tq, bar)[1] == 0: rl_lrn += 1
                                 else: rl_pg += 1
                                 rl_t = None
@@ -3808,12 +3809,17 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, lidx, lwr, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
     rlm, rls, rln = _rl_stat(rl_z)
+    gm, gs, gn = _rl_stat(rl_zg)
     # K7e 16.12.2026: yhtena merkkijonona z-lista (~2,4 kt) kaatui MemoryErroriin ajon jalkeen (keko pirstoutunut),
     # ja main pysahtyi. mf = vapaa keko alussa / lopussa; z pienina palasina samalle riville (ei yhtenaista varausta).
     mf1 = gc.mem_free() // 1024
-    print('KURI_RLAG med=%d sd=%d n=%d miss=%d isku_lrn=%d isku_pg=%d mf=%d/%d T_us=%.3f z=' % (
-        rlm, rls, rln, rl_miss, rl_lrn, rl_pg, mf0, mf1, clock.T if clock is not None else 0.0), end='')
+    # med/sd/n/z = iskut, joiden rele kaantyi kohdassa; g*/zg = gap-iskut (rele paalla jo 10 ms tauon jalkeen, V-3601)
+    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d mf=%d/%d T_us=%.3f z=' % (
+        rlm, rls, rln, gm, gs, gn, rl_miss, rl_lrn, rl_pg, mf0, mf1, clock.T if clock is not None else 0.0), end='')
     for i, x in enumerate(rl_z):
+        print(',%d' % x if i else '%d' % x, end='')
+    print(' zg=', end='')
+    for i, x in enumerate(rl_zg):
         print(',%d' % x if i else '%d' % x, end='')
     print()
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
