@@ -3581,6 +3581,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
+    rl_cal, rl_zp, rl_zgp = 0, [], []      # V-3601: kalibrointiportin ohitukset; iskun paine (0,1 bar) z/zg-jarjestyksessa
     mf0 = -1                     # K7d: vapaa keko (kt) ennen ajoa; loppuarvo KURI_RLAG-riville (mem_free 7 ms, ei silmukassa)
     clock = None
     jm = [0, 0, 0, 0]   # V-3601: iq, gc, pr (print), yld (sleep_ms(0)) enimmaiskesto us
@@ -3778,8 +3779,12 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                             if bar < rl_b:
                                 rl_b = bar
                             elif bar > rl_b + RL_RISE_BAR:
-                                if rl_log: (rl_zg if rl_g else rl_z).append(utime.ticks_diff(tq, rl_e))
-                                if clock.isku(rl_t, tq, bar)[1] == 0: rl_lrn += 1
+                                if rl_log:
+                                    (rl_zg if rl_g else rl_z).append(utime.ticks_diff(tq, rl_e))
+                                    (rl_zgp if rl_g else rl_zp).append(int(bar * 10 + 0.5))
+                                g = clock.isku(rl_t, tq, bar, rl_g)[1]
+                                if g == 0: rl_lrn += 1
+                                elif g == 3: rl_cal += 1
                                 else: rl_pg += 1
                                 rl_t = None
             if stop0: reason = stop0
@@ -3827,14 +3832,18 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         Tavg_n = round(dt / T0_us) if T0_us > 0 else 0
         if Tavg_n > 0:
             Tavg_us = dt / Tavg_n
-    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d z=' % (
-        rlm, rls, rln, gm, gs, gn, rl_miss, rl_lrn, rl_pg, mf0, mf1, clock.T if clock is not None else 0.0, T0_us,
+    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d isku_cal=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d z=' % (
+        rlm, rls, rln, gm, gs, gn, rl_miss, rl_lrn, rl_pg, rl_cal, mf0, mf1, clock.T if clock is not None else 0.0, T0_us,
         Tavg_us, Tavg_n, clock.traja if clock is not None else 0), end='')
     for i, x in enumerate(rl_z):
         print(',%d' % x if i else '%d' % x, end='')
     print(' zg=', end='')
     for i, x in enumerate(rl_zg):
         print(',%d' % x if i else '%d' % x, end='')
+    for nm, xs in ((' zp=', rl_zp), (' zgp=', rl_zgp)):
+        print(nm, end='')
+        for i, x in enumerate(xs):
+            print(',%d' % x if i else '%d' % x, end='')
     print()
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
