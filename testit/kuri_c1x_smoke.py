@@ -70,12 +70,24 @@ def main():
         lmax = int(K.E.field(txt, 'KURI_END', 'lmax') or -1)
         check('%s err = 0, ytimen 1 myohastymat 0, nalka 0' % tag,
               err == 0 and ts.cx[CL.CX_LATE] == 0 and ts.cx[CL.CX_STARVE] == 0, 'err=%d lmax=%d' % (err, lmax))
-        # Iskumaara kuvion mukaan lukituksen jalkeen: N jaksoa x rate / 50 (+-1)
-        span = (st[-1] - st[0]) / CYC if len(st) > 1 else 0
-        want = (span + 1) * rate / 50.0
-        check('%s iskumaara = kuvion mukainen' % tag, len(st) > 10 and abs(len(st) - want) <= 1.5,
-              'iskuja=%d odotus=%.1f' % (len(st), want))
+        # Lukituksen purku (6eabd81, K7): purun ajan taysi sykli (vali 1 jakso), sitten lukitus palaa. Kuvio
+        # tarkistetaan purkujen valisissa lukituissa jaksoissa, joita on enintaan unl + 1 (V-3667).
+        unl = int(K.E.field(txt, 'KURI_END', 'unl') or 0)
         gaps = [round((b - a) / CYC) for a, b in zip(st, st[1:])]
+        full = [unl and ((i and gaps[i - 1] == 1) or (i < len(gaps) and gaps[i] == 1)) for i in range(len(st))]
+        segs, cur = [], []
+        for t, f in zip(st, full):
+            if f:
+                if len(cur) > 1: segs.append(cur)
+                cur = []
+            else:
+                cur.append(t)
+        if len(cur) > 1: segs.append(cur)
+        # Iskumaara kuvion mukaan lukituksen jalkeen: N jaksoa x rate / 50 (+-1.5 per lukittu jakso)
+        miss = [(len(x), (((x[-1] - x[0]) / CYC) + 1) * rate / 50.0) for x in segs]
+        check('%s iskumaara = kuvion mukainen' % tag, sum(n for n, _ in miss) > 10 and len(segs) <= unl + 1 and
+              all(abs(n - w) <= 1.5 for n, w in miss), 'unl=%d jaksot %s' % (unl, ['%d/%.1f' % m for m in miss]))
+        gaps = [g for x in segs for g in (round((b - a) / CYC) for a, b in zip(x, x[1:]))]
         if rate == 25:
             check('%s kaikki iskuvalit 2 jaksoa' % tag, set(gaps) == {2}, sorted(set(gaps)))
         elif rate == 24:
