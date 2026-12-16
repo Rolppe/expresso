@@ -130,6 +130,10 @@ class Verkkokello:
             self.T = max(T_MIN, min(T_MAX, self.T))
             if (self.T >= T_MAX and self.d > 0) or (self.T <= T_MIN and self.d < 0):
                 self.d = 0.0
+            # Rajattu T ei ole mitattu arvo: palauta T:n epavarmuus alkuarvoon, jotta lukituksen jalkeiset
+            # iskuopit voivat siirtaa T:n oikeaan jaksoon (V-3601: rajattu T jai P:n mukaan "varmaksi").
+            P1[1] = 45.0 ** 2
+            P0[1] = P1[0] = P1[2] = P2[1] = 0.0
 
     def sd_us(self, t):
         # _grow(m)[0][0] ilman 3x3-listoja (EXPRESSO-GC-UUTTO 20.10.2026): kutsutaan jopa 50 kertaa sekunnissa
