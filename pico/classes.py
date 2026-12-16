@@ -245,6 +245,8 @@ class BrewData:
         self.pvent_abort        = False
         # Learned pump feed-forward per phase (RAM, from the previous shot's average duty)
         self.learned_ff_pre     = 0.3
+        # PI-esiuuton (pim:0) oma ff: ei jaa learned_ff_prea vaiheseuratun polun kanssa (V1 16.12.2026)
+        self.learned_ff_pi      = 0.3
         # Esiuuton tapa (pim:, RAM): 0 = PI 17 ms ikkunalla, 1 = vaiheseurattu (TILAUS-K 1-2,
         # 24.9.2026); oletus 1 (EXPRESSO-TEMPSTALE-JA-OLETUS, 28.9.2026: kayttoonottoketjun kohta 3).
         # eu_coast_s = opittu jalkinousu (s) vaiheen 1 katkaisun jalkeen.

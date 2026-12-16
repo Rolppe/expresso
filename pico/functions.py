@@ -70,7 +70,7 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
     RAMP_BAR_PER_S = 2.0
     brew_data.pressure_sensor.reset_average()
     controller = PumpPressureController(RELAY_PUMP, pump_ratio_calculator, utime,
-                                        ff=brew_data.learned_ff_pre, max_duty=1.0)
+                                        ff=brew_data.learned_ff_pi, max_duty=1.0)
     brew_data.set_mode('pre-infusion pressure build-up')
     ramp_start = utime.ticks_ms()
     ramp_base = 0.0
@@ -132,8 +132,8 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
 
     controller.stop()
     if hold_start is not None and utime.ticks_diff(utime.ticks_ms(), hold_start) >= 2000:
-        brew_data.learned_ff_pre = min(0.9, max(0.05, controller.duty_avg))
-    print('PI_END learned_ff_pre=%.2f' % brew_data.learned_ff_pre)
+        brew_data.learned_ff_pi = min(0.9, max(0.05, controller.duty_avg))
+    print('PI_END learned_ff_pi=%.2f' % brew_data.learned_ff_pi)
 
 
 # ============================================================================
@@ -892,8 +892,11 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     # Uuton tarpeen ensiarvio taman ajon esiuuton tarpeesta (sama kuristin samassa ajossa): tarve ~ p^0,8
                     # (testit/uutto8_sovitus.py, EB_LEAK_N). Edellisen uuton suhde uuton ja esiuuton tarpeen valilla (eb_x)
                     # korvaa sen, kun se on opittu.
+                    # Jos esiuutto ei oppinut tassa ajossa (pre_ok=0), learned_ff_pre ei kuvaa taman ajon kuristinta: aloitetaan
+                    # edellisen uuton toteutuneesta tarpeesta eb_ff (V1 16.12.2026: pim1 ff 0,25 x 3,85 = 0,95, tarve 0,36).
                     x = eb_x if eb_x > 0.0 else (target / tgt_pre) ** EB_LEAK_N
-                    ff = min(1.0, max(0.05, brew_data.learned_ff_pre * x))
+                    eb_ff0 = getattr(brew_data, 'eb_ff', 0.0)
+                    ff = min(1.0, max(0.05, brew_data.learned_ff_pre * x if pre_ok or eb_ff0 <= 0.0 else eb_ff0))
                     coast_c, cut_t, p_cut, rate_cut, peak, coast_open = eb_coast, None, None, None, None, False
                     ramp_base = ramp_t = hold_t = end_t = sp_t = None
                     ramp_done = ramp_above = False
