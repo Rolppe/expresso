@@ -3576,6 +3576,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     lidx = lwr = 0  # V-3601: lmax-kohdan indeksi ja ytimen 0 kirjoitusviive (c1x)
     lock_ms = -1
     T0_us = 0.0                  # V-3601: kellon jakso lukitushetkella; KURI_RLAG T0_us= (ajautuma = T_us - T0_us)
+    e0_us = None                 # V-3601: kellon reuna lukitushetkella; KURI_RLAG Tavg_us= (saman ajon keskijakso reunoista)
     unlocks = 0                  # lukituksen purut (2.5*sd >= EU_PHASE_LOSS_US)
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
@@ -3720,6 +3721,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         if lock_ms < 0:
                             lock_ms = utime.ticks_diff(utime.ticks_ms(), start)
                             T0_us = clock.T
+                            e0_us = clock.edge(t)
                     # Iskuoppi + viiveloki: kuvion iskun alku (rele paalle tassa kohdassa). Kello oppii jokaisesta
                     # kuvion iskusta (K7 vaihe 2); viiveloki vain kellon ollessa lukittu (sd < RL_SD_US).
                     if rl_t is None and phase_ok and ia.start:
@@ -3817,9 +3819,17 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     # ja main pysahtyi. mf = vapaa keko alussa / lopussa; z pienina palasina samalle riville (ei yhtenaista varausta).
     mf1 = gc.mem_free() // 1024
     # med/sd/n/z = iskut, joiden rele kaantyi kohdassa; g*/zg = gap-iskut (rele paalla jo 10 ms tauon jalkeen, V-3601)
-    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d mf=%d/%d T_us=%.3f T0_us=%.3f traja=%d z=' % (
+    # V-3601: Tavg_us = saman ajon keskijakso: lukitus- ja loppureunan vali / jaksojen maara. Kellon vaihe korjautuu
+    # mittauksista, joten keskiarvo on riippumaton vertailu T_us:lle (EB_END2 oli eri ajosta). 0 = ei lukitusta / yli 500 s.
+    Tavg_us, Tavg_n = 0.0, 0
+    if clock is not None and e0_us is not None and lock_ms >= 0 and utime.ticks_diff(utime.ticks_ms(), start) - lock_ms < 500000:
+        dt = utime.ticks_diff(clock.edge(utime.ticks_us()), e0_us)
+        Tavg_n = round(dt / T0_us) if T0_us > 0 else 0
+        if Tavg_n > 0:
+            Tavg_us = dt / Tavg_n
+    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d z=' % (
         rlm, rls, rln, gm, gs, gn, rl_miss, rl_lrn, rl_pg, mf0, mf1, clock.T if clock is not None else 0.0, T0_us,
-        clock.traja if clock is not None else 0), end='')
+        Tavg_us, Tavg_n, clock.traja if clock is not None else 0), end='')
     for i, x in enumerate(rl_z):
         print(',%d' % x if i else '%d' % x, end='')
     print(' zg=', end='')
