@@ -3756,9 +3756,14 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
     rlm, rls, rln = _rl_stat(rl_z)
-    print('KURI_RLAG med=%d sd=%d n=%d miss=%d isku_lrn=%d isku_pg=%d mf=%d/%d T_us=%.3f z=%s' % (
-        rlm, rls, rln, rl_miss, rl_lrn, rl_pg, mf0, gc.mem_free() // 1024,
-        clock.T if clock is not None else 0.0, ','.join(str(x) for x in rl_z)))
+    # K7e 16.12.2026: yhtena merkkijonona z-lista (~2,4 kt) kaatui MemoryErroriin ajon jalkeen (keko pirstoutunut),
+    # ja main pysahtyi. mf = vapaa keko alussa / lopussa; z pienina palasina samalle riville (ei yhtenaista varausta).
+    mf1 = gc.mem_free() // 1024
+    print('KURI_RLAG med=%d sd=%d n=%d miss=%d isku_lrn=%d isku_pg=%d mf=%d/%d T_us=%.3f z=' % (
+        rlm, rls, rln, rl_miss, rl_lrn, rl_pg, mf0, mf1, clock.T if clock is not None else 0.0), end='')
+    for i, x in enumerate(rl_z):
+        print(',%d' % x if i else '%d' % x, end='')
+    print()
     # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
         await asyncio.sleep_ms(50)
