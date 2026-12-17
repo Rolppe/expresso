@@ -3491,8 +3491,9 @@ KURI_SKIP_US = 2000          # raskas tyo vain ajallaan olleen paatoksen jalkeen
 
 
 KSWP_NOLOCK_MS = 15000       # kswp: ei lukitusta tassa ajassa -> ajo paattyy (askelajastin alkaa vasta lukituksesta)
-KSWP_CEIL_BAR = 9.5          # kswp: ei iskua, kun jakson raakapaine >= tama (kayttaja 17.12.2026, MATRIISI.md M3b2: 9 barin
-                             # kahvaa vasten 12/s nosti paineen 11,02 bariin -> overpressure). PCAP_OVER_BAR 11,0 alapuolella.
+KSWP_CEIL_BAR = 8.5          # kswp: ei iskua, kun jakson raakahuippu >= tama (kayttaja 17.12.2026, MATRIISI.md M3b2: 9 barin
+                             # kahvaa vasten 12/s nosti paineen 11,02 bariin -> overpressure; M1a: 50/s iskupiikki ylitti
+                             # 9,5:n katon ennen pysahtymista -> 8,5). PCAP_OVER_BAR 11,0 alapuolella.
 KURI_FULL_BAR = 4.0          # alkunosto: taysi sykli jatkuu lukituksen jalkeen, kunnes paine >= tama (kayttaja 15.12.2026:
                              # "alkunostossa pitaa aina olla hetki pumppu taydella teholla, muuten taajuuskohdistus ei toimi")
 KURI_FULL_MS = 3000          # ... tai taytta tehoa on ajettu nain kauan (kahva irti: paine ei nouse); 9 barin kahvalla 4 -> 11 bar ~1,5 s
@@ -3669,6 +3670,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             ia.slot = utime.ticks_add(t0, EU_OFF_US)
             ia.next_s = t0
             cyc_s, cyc_n, p = 0.0, 0, 0.0
+            cyc_hi = p_hi = 0.0          # jakson raakahuippu (kattosaato, M1a: keskiarvo jai piikin alle)
             stop0 = None
             if c1x:
                 # Ytimen 1 jono ja pumppu heti paalle: sama Iskuajastin.arm kuin uutossa
@@ -3700,7 +3702,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     n_slot += 1
                     if cyc_n:
                         p = cyc_s / cyc_n
-                    cyc_s, cyc_n = 0.0, 0
+                        p_hi = cyc_hi
+                    cyc_s, cyc_n, cyc_hi = 0.0, 0, 0.0
                     p_filt += (p - p_filt) * min(1.0, 0.02 / KURI_FILT_TAU)
                     if p_filt > p_max: p_max = p_filt
                     brew_data.pressure = p
@@ -3748,9 +3751,10 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         ks[1] += 1
                     else:
                         ia.pump_next = True
-                    # Kattosaato (MATRIISI.md M3b2): kswp:ssa ei iskua jaksopaineen ollessa katossa; kuvion indeksi etenee
-                    # silti, joten taajuus palaa ennalleen paineen laskettua. Nappipolku (steps=None) ennallaan.
-                    if steps is not None and ia.pump_next and p >= KSWP_CEIL_BAR:
+                    # Kattosaato (MATRIISI.md M3b2): kswp:ssa ei iskua jakson raakahuipun ollessa katossa; kuvion indeksi
+                    # etenee silti, joten taajuus palaa ennalleen paineen laskettua. Raakahuippu eika keskiarvo (MATRIISI.md
+                    # M1a: 50/s:lla keskiarvo jai katon alle, kun iskupiikki oli jo 11 bar). Nappipolku (steps=None) ennallaan.
+                    if steps is not None and ia.pump_next and p_hi >= KSWP_CEIL_BAR:
                         ia.pump_next = False
                         ceil_n += 1
                     # Kirjanpito, tauon alku (10 ms EU_OFF_US-kohdassa) ja seuraava kohta: Iskuajastin.book
@@ -3780,6 +3784,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     if pov.hit(bar):
                         reason = 'overpressure'; break
                     cyc_s += bar; cyc_n += 1
+                    if bar > cyc_hi: cyc_hi = bar
                     clock.iq_add(tq, bar)
                     if clock.iq_ready(tq): iq_due = True
                     if rl_t is not None:

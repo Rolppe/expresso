@@ -21,7 +21,18 @@ import kuri_smoke as K   # noqa: E402
 E, F, U, GC = K.E, K.F, K.U, K.GC
 
 
-def run_steps(bd, steps, seed=1, stop_at=None, devsafe_at=None, stall_hz=5.0, gc=True):
+def run_steps(bd, steps, seed=1, stop_at=None, devsafe_at=None, stall_hz=5.0, gc=True, ceil=True):
+    # ceil=False: kattosaato pois testeista, jotka mittaavat ajastusta tai taajuuden vaihtoa (malli nostaa
+    # raakahuipun 25-40/s:lla yli KSWP_CEIL_BAR:n, jolloin katto poistaa iskuja; katto testataan 9 ja 10)
+    oc = F.KSWP_CEIL_BAR
+    if not ceil: F.KSWP_CEIL_BAR = 99.0
+    try:
+        return _run_steps(bd, steps, seed, stop_at, devsafe_at, stall_hz, gc)
+    finally:
+        F.KSWP_CEIL_BAR = oc
+
+
+def _run_steps(bd, steps, seed, stop_at, devsafe_at, stall_hz, gc):
     random.seed(seed)
     if gc: GC.enable()
     GC.start()
@@ -56,9 +67,9 @@ def main():
         if not cond:
             fails.append(name)
 
-    # 1. Kolme askelta 3 s: KSWP_STEP-rivit oikeassa jarjestyksessa, 3 s valein, kswp_done, releet pois
+    # 1. Kolme askelta 3 s: KSWP_STEP-rivit oikeassa jarjestyksessa, 3 s valein, kswp_done, releet pois.
     bd = K.Bd(rate=0, phi_us=7300.0, delta=0.3)
-    txt, t_call = run_steps(bd, [(10, 3000), (25, 3000), (40, 3000)])
+    txt, t_call = run_steps(bd, [(10, 3000), (25, 3000), (40, 3000)], ceil=False)
     sl = step_lines(txt)
     check('1 KSWP_STEP-rivit 10,25,40', [n for n, _ in sl] == [10, 25, 40], sl)
     gaps = [b - a for (_, a), (_, b) in zip(sl, sl[1:])]
@@ -171,7 +182,7 @@ def main():
     F.Iskuajastin.book = cb
     try:
         bd = K.Bd(rate=0, phi_us=7300.0)
-        txt, t_call = run_steps(bd, [(25, 6000)], stall_hz=0.0, gc=False)
+        txt, t_call = run_steps(bd, [(25, 6000)], stall_hz=0.0, gc=False, ceil=False)
         who[0] = 'uutto'
         E.run(E.BrewData(phi_us=7300.0), until_s=3.0, seed=4)
     finally:
@@ -222,6 +233,19 @@ def main():
     bd = K.Bd(rate=0, phi_us=7300.0, delta=0.3)
     txt, _ = run_steps(bd, [(10, 3000)], stall_hz=0.0, gc=False)
     check('9 matala paine: ceil=0', E.field(txt, 'KURI_END', 'ceil') == '0', E.field(txt, 'KURI_END', 'ceil'))
+
+    # 10. Iskupiikki (MATRIISI.md M1a: 50/s @ 9 bar, raw 11,04 kun jakson keskiarvo oli katon alla): malli sovitettu
+    # laitteeseen (c1x=1, delta 0,25, delta_f 1,6 bar, tau_f 15 ms) nostaa raakahuipun yli 11 barin ennen kuin keskiarvo ylittaa katon. Keskiarvokatolla
+    # ylipainesuoja katkaisee; raakahuippukatolla ajo paattyy kswp_done.
+    def spike_run():
+        bd = K.Bd(rate=0, delta=0.25, tau=3.0, delta_f=1.6, tau_f=0.015)
+        bd.temperature_sensor, bd.eu_c1x = E.C1Exec(), 1   # laitteen M1a-ajo: c1x=1 (MATRIISI.md M1a mallisovitus)
+        return run_steps(bd, [(50, 6000)], stall_hz=0.0, gc=False)[0]
+    txt = spike_run()
+    raw = float(E.field(txt, 'KURI_END', 'raw_max') or 99)
+    ceil = int(E.field(txt, 'KURI_END', 'ceil') or 0)
+    check('10 iskupiikki 50/s: reason=kswp_done, raw_max < 11, ceil > 0', 'KURI_END reason=kswp_done' in txt and raw < 11.0 and ceil > 0,
+          (E.field(txt, 'KURI_END', 'reason'), raw, ceil))
 
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
