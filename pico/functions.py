@@ -225,6 +225,7 @@ EU_STALL_US = 10000          # EU_STALL-rivi, kun vuoro (y), jakson kasittely (k
 EU_GC_MS = 300               # hallittu keruu nain usein: 300 ms x 500 kt/s jattaa ~150 kt varaa ennen automaattista.
                              # Ei gc.mem_free():lla: se kay keon lapi 7,3 ms (laite an, chk_max_us)
 EU_GC_QUIET_MS = 160         # ei hallittua keruuta nain kauan katkaisusta (notkahdus ja toinen nousu; 17.12.2026 id=2: 63 ms)
+EU_GC_RUN_MARGIN_BAR = 1.0   # rele paalla (on_run) keruu ennen pitoa vain, kun p5 on vahintaan taman alle tavoitteen
 EU_GC_RISE_FRAC = 0.1        # vaiheessa 1 (rele paalla koko ajan) keruu vain, kun p5 < tama x tavoite: kaukana katkaisusta
 EU_IQ_CLOSE_US = 12000       # kellon ikkunan sulku (iq_close + VKELLO-rivi 10-11 ms, laite ao/ap) vain, kun seuraavaan
                              # paatoskohtaan on vahintaan tama, jos rele on paalla tai seuraava jakso iskee: ap:n ainoa late
@@ -1160,7 +1161,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         utime.ticks_diff(t, t0) // 1000, k_us, 1 if ia.relay else 0))
                 # Hallittu keruu: rele pois ja seuraava jakso tauko, joten keruun pysahdys vain pidentaa taukoa.
                 # Vaiheissa 3-4 myos, kun rele on paalla ja seuraava jakso iskee (on_run, ks. vuoronvaraus EB_RATIO_MS:n alla)
-                on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None
+                # Ei kuitenkaan rampin loppulahestymisessa ennen pitoa: keruu 42 ms rele paalla ohittaa iskuja ja notkauttaa
+                # paineen (A+B shot 30 17.12.2026: t=12619 p5 8,69 -> 8,00, min 7,76; YLILYONTI-AB-LAITE-20261217.md)
+                on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None and \
+                    (ramp_done or p5 < target - EU_GC_RUN_MARGIN_BAR)
                 # c1x: releen tilaehdot pois, keruu aina riittavalla etumatkalla (ydin 1 kaantaa jonosta keruun ajan)
                 c1 = 0
                 # Ei hallittua keruuta katkaisusta EU_GC_QUIET_MS:n ajan (kun jalkinousu on auki): keruu 40 ms pysayttaa silmukan
