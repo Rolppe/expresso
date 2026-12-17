@@ -36,8 +36,8 @@
   },
   {
     "name": "/commands.py",
-    "sha256": "3f1fafbb40ed8e723b958fd5e0e889f537d8fff9f5549ff636ba5701a9917ce0",
-    "size": 34203
+    "sha256": "3780b5d5dde17cca8624bc8db73230b1faba83b1f5d4fc672a43d75fc10efcad",
+    "size": 34591
   },
   {
     "name": "/devsafe.py",
@@ -51,8 +51,8 @@
   },
   {
     "name": "/functions.py",
-    "sha256": "7fe68c2b323780d4030131f11a489f3d182090bab1b9030d314150603508c3be",
-    "size": 251646
+    "sha256": "3c26b3ce5032895273cead2d32303661da927fbb950b219ea18a8242e7e020c5",
+    "size": 252253
   },
   {
     "name": "/lib/adafruit_max31865.py",
