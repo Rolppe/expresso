@@ -56,9 +56,9 @@ def main():
     check("C2b. pre_infusion_phased asettaa dly = EU_C1X_LAG_S kun c1x aktivoituu",
           "dly = EU_C1X_LAG_S" in fn_src)
     check("C2c. Vaiheen 1 katkaisussa dly lisätään ennusteeseen",
-          "((coast_f if rate >= EU_RATE_FAST else coast_s) + dly) >= target - EU_CUT_MARGIN_BAR" in fn_src)
+          "_eu_after_rise(p5, rate, coast_f if rate >= EU_RATE_FAST else coast_s, dly) >= target - EU_CUT_MARGIN_BAR" in fn_src and "return p5 + rate * (coast + dly)" in fn_src)
     check("C2d. Vaiheen 3 katkaisussa dly lisätään ennusteeseen",
-          "(coast_c + dly) >= target - EB_CUT_MARGIN_BAR" in fn_src)
+          "_eu_after_rise(p5, rate, coast_c, dly) >= target - EB_CUT_MARGIN_BAR" in fn_src)
     check("C2e. Jälkinousun opissa dly vähennetään havainnosta",
           "obs = (peak - p_cut) / rate_cut - dly" in fn_src)
 

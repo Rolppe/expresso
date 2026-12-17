@@ -224,6 +224,7 @@ EU_STALL_US = 10000          # EU_STALL-rivi, kun vuoro (y), jakson kasittely (k
                              # myos vaa'an 17 ms kierrokset olivat keruita). Vakiot alle rajan: kellon ikkuna (s) ~7 ms, jakso (k) ~5 ms
 EU_GC_MS = 300               # hallittu keruu nain usein: 300 ms x 500 kt/s jattaa ~150 kt varaa ennen automaattista.
                              # Ei gc.mem_free():lla: se kay keon lapi 7,3 ms (laite an, chk_max_us)
+EU_GC_QUIET_MS = 160         # ei hallittua keruuta nain kauan katkaisusta (notkahdus ja toinen nousu; 17.12.2026 id=2: 63 ms)
 EU_GC_RISE_FRAC = 0.1        # vaiheessa 1 (rele paalla koko ajan) keruu vain, kun p5 < tama x tavoite: kaukana katkaisusta
 EU_IQ_CLOSE_US = 12000       # kellon ikkunan sulku (iq_close + VKELLO-rivi 10-11 ms, laite ao/ap) vain, kun seuraavaan
                              # paatoskohtaan on vahintaan tama, jos rele on paalla tai seuraava jakso iskee: ap:n ainoa late
@@ -240,6 +241,7 @@ EU_PRINT_GAP_MS = 20         # loppurivien vali: USB-CDC:n lahetysjono on 256 ta
 # Esiuutto (vaihe 3) ja uutto bim:1 (vaihe 4, siirtyma ei koske jonoon); oletus 1 (BrewData.eu_c1x), c1x:0 = vanha polku.
 EU_C1X_START_MS = 150        # ydin 1 nayttaa ensimmaisen naytteen (CX_N > 0) tassa ajassa, muuten EU_C1X fail ja vanha polku
 EU_C1X_GC_LEAD_US = 42000    # hallittu keruu (Pico 2 W:lla ~36-39 ms) vain, kun etumatka on vahintaan tama
+EU_C1X_PRINT_LEAD_US = 15000 # tulostus (pisin ~10 ms, laite an) vain, kun etumatka on vahintaan tama
 EU_C1X_YIELD_LEAD_US = 30000 # asyncio-vuoro vain, kun rengas on luettu ja etumatka vahintaan tama (pisin varaus 28 ms, laite an)
 EU_C1X_FILL_US = 22000       # tapahtumien vali enintaan tama: kellon korjaus voi venyttaa kohtien valin ~35 ms:iin
                              # (EU_MIN_SLOT_US + T), joten valiin tayte samalla tilalla ennen ytimen 1 nalkaa (25 ms).
@@ -922,7 +924,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # jarjestelma, nousu 11,5 bar/s, katkaisu vasta 1,3-1,6 barissa -> huippu 3,4-4,3 bar)
                 if phase == 1 and len(hist) == 2 * EU_AVG_N and \
                         (p5 >= target * 0.5 or (p5 >= target * 0.25 and rate >= EU_RATE_FAST)) and \
-                        p5 + rate * ((coast_f if rate >= EU_RATE_FAST else coast_s) + dly) >= target - EU_CUT_MARGIN_BAR:
+                        _eu_after_rise(p5, rate, coast_f if rate >= EU_RATE_FAST else coast_s, dly) >= target - EU_CUT_MARGIN_BAR:
                     phase = 2
                     cut_t, p_cut, rate_cut, peak, coast_open = t, p5, rate, p5, True
                     coast_c = coast_f if rate >= EU_RATE_FAST else coast_s
@@ -970,7 +972,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # G = rate + p5/tau taman ajon noususta, tau siita, etta pidon tarve ff = tavoite / (G tau): tau = (tavoite/ff
                 # - p5) / rate (sama kuin EU_END tau_obs). Hitaasta noususta G:ta ei saa: edellisen uuton eb_g.
                 if phase == 3 and cut_t is None and len(hist) == 2 * EU_AVG_N and \
-                        p5 + rate * (coast_c + dly) >= target - EB_CUT_MARGIN_BAR:
+                        _eu_after_rise(p5, rate, coast_c, dly) >= target - EB_CUT_MARGIN_BAR:
                     cut_t, p_cut, rate_cut, peak, coast_open = t, p5, rate, p5, True
                     ramp_base, ramp_t, integ, ia.acc = p5, t, 0.0, 0.0
                     tau_c, g = eb_tau, eb_g
@@ -988,7 +990,12 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         # Paine ehti tavoitteeseen ennen ramppia (jalkinousu): ramppi on tehty, eika paine putoa sen
                         # huipusta rampille (laite ao-as 27.9.2026). Vasta jalkinousun ikkunan jalkeen: sen nopea osa
                         # (uuttoasento, purku 0,08 s) nostaa p5:n hetkeksi tavoitteeseen, ja pito alkoi transientista
-                        if not ramp_done and not coast_open and p5 >= target - EU_HOLD_TOL_BAR:
+                        # Ylilyonti 17.12.2026: toisella nousulla (notkahdus katkaisun jalkeen) p5:n ~100 ms viive ohitti
+                        # iskut, jotka ovat jo matkalla: tavoite tarkistetaan ennustetusta paineesta (_eu_after_rise),
+                        # nousunopeudesta rampin oma nousu (ramp_r) vahennettuna: se on jo myotakytkennan rajassa (lead); ilman vahennysta
+                        # esiuuton 2,5 barin ramppi paattyi ennen aikojaan (esiuutto_smoke 8, 9: katkaisusta pitoon 1,2-1,3 s)
+                        if not ramp_done and not coast_open and \
+                                (_eu_after_rise(p5, rate - ramp_r, coast_c, dly) if rate > 0.0 else p5) >= target - EU_HOLD_TOL_BAR:
                             ramp_done = True
                             if stage_b and bh_w0 is not None:
                                 w_rd = _bh_tray(brew_data, utime)
@@ -1059,7 +1066,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         if p5 >= sp + EU_ABOVE_BAR: ramp_above = True
                         gx = ((EU_GAS_ABS + sp) / (EU_GAS_ABS + p_cut)) ** EU_GAS_EXP if ramp_above and sp > p_cut else 1.0
                         if g_cut > 0.0: kd_r = min(EU_KD, EU_KD_G / (g_cut * gx))
-                        if p5 < sp and p5 < target - ramp_r * EU_RAMP_LEAD_S:
+                        if p5 < sp and (_eu_after_rise(p5, rate - ramp_r, coast_c, dly) if rate > 0.0 else p5) < target - ramp_r * EU_RAMP_LEAD_S:
                             uff += ramp_ff / gx
                     if (hold_t is None and sp >= target) or \
                             (hold_t is not None and utime.ticks_diff(t, hold_t) < EU_TAIL_HOLD_MS * 1000):
@@ -1138,8 +1145,13 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     for x in out: out_len += len(x) + 1
                     if q and out_len + len(q[0]) < 256:
                         out.append(q.pop(0))
-                for line in out: print(line)
-                del out[:]
+                # Tulostus (~10 ms) samoilla ehdoilla kuin vuoro ja keruu: ei, kun rele jaisi paalle pysahdyksen yli (id=1 17.12.
+                # EU_STALL k 15,8 ms rel=1 = ylimaarainen isku). Rivit odottavat seuraavaa jaksoa (enintaan 6 riviä)
+                if len(out) > 6 or ((utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_PRINT_LEAD_US) if c1x else
+                                    (not vv or not ds or not (ia.relay or ia.pump_next or ia.pend_on is not None) or
+                                     (stage_b and ia.relay and ia.pump_next and ia.pend_on is None))):
+                    for line in out: print(line)
+                    del out[:]
                 k_us = utime.ticks_diff(utime.ticks_us(), t)
                 if k_us > k_max: k_max = k_us
                 if k_us > EU_STALL_US:
@@ -1151,7 +1163,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None
                 # c1x: releen tilaehdot pois, keruu aina riittavalla etumatkalla (ydin 1 kaantaa jonosta keruun ajan)
                 c1 = 0
-                if vv and utime.ticks_diff(t, gc_t) >= EU_GC_MS * 1000 and \
+                # Ei hallittua keruuta katkaisusta EU_GC_QUIET_MS:n ajan (kun jalkinousu on auki): keruu 40 ms pysayttaa silmukan
+                # notkahduksen aikana (ylilyonti 17.12.2026, id=2 63 ms katkaisusta). Koko valille pitoon (~0,6 s) ei: keko
+                # tayttyisi ja automaattinen keruu osuisi (esiuutto_smoke 14, 19); 200 ms:lla ja ylempana smoke 10, 14, 15 kaatuu
+                if vv and utime.ticks_diff(t, gc_t) >= EU_GC_MS * 1000 and not (coast_open and utime.ticks_diff(t, cut_t) < EU_GC_QUIET_MS * 1000) and \
                         ((c1x and utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_GC_LEAD_US) or
                          (not c1x and phase == 1 and p5 < target * EU_GC_RISE_FRAC) or
                          (not c1x and phase == 3 and cut_t is None and p5 < tgt_pre + EB_GC_RISE_FRAC * (target - tgt_pre)) or
@@ -1325,6 +1340,12 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                                                    cx[CL.CX_LWR], ia.lag_max, cyc_min, ia.fill_n))
         return (b_slots, ia.lag_max // 1000)
     return (b_slots, b_gap)
+
+
+def _eu_after_rise(p5, rate, coast, dly):
+    """Ennuste paineesta jalkinousun jalkeen: p5 + nousunopeus x (jalkinousu + paatoksen viive). Katkaisu (vaiheet 1 ja 3)
+    ja rampin loppulahestyminen (myotakytkenta, RAMP_DONE) kayttavat tata samaa kaavaa (saanto 24)."""
+    return p5 + rate * (coast + dly)
 
 
 def _eu_end(brew_data, clock, now, reason, target, hold_t, l_s0, l_r0, strokes, removed, rate_cut, p_cut, g_cut, coast_s,
@@ -3633,11 +3654,14 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                 gc.collect()
                 jmax_note(1, ta)
             elif y_ok:
+                # Tulostus ja asyncio-vuoro eri paatoskohtiin (ylilyonti 17.12.2026, MATRIISI M1a err/gc-jmax): sama etumatkaraja
+                # ei kata tulostusta (~10 ms) ja vuoroa (34-37 ms) yhteensa; kumpikin tarkistetaan omalla etumatkallaan
                 if ks[5]:
                     ta = utime.ticks_us()
                     print(ks[5].pop(0))
                     jmax_note(2, ta)
-                elif pr_due:
+                    return
+                if pr_due:
                     pr_due = False
                     ta = utime.ticks_us()
                     sd_p = clock.sd_us(tc)   # lock= nykytila, ei phase_ok-salpa (K7)
@@ -3647,6 +3671,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         ia.strokes, 1 if clock.locked(tc, sd_p) else 0, sd_p, err, late_max, windows, learned,
                         clock.last_amp, clock.last_g, jm[0], jm[1], jm[2], jm[3], rlm, rls, rln, rl_miss))
                     jmax_note(2, ta)
+                    return
                 ta = utime.ticks_us()
                 await asyncio.sleep_ms(0)
                 jmax_note(3, ta)
