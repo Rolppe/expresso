@@ -1147,10 +1147,11 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     if q and out_len + len(q[0]) < 256:
                         out.append(q.pop(0))
                 # Tulostus (~10 ms) samoilla ehdoilla kuin vuoro ja keruu: ei, kun rele jaisi paalle pysahdyksen yli (id=1 17.12.
-                # EU_STALL k 15,8 ms rel=1 = ylimaarainen isku). Rivit odottavat seuraavaa jaksoa (enintaan 6 riviä)
-                if len(out) > 6 or ((utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_PRINT_LEAD_US) if c1x else
-                                    (not vv or not ds or not (ia.relay or ia.pump_next or ia.pend_on is not None) or
-                                     (stage_b and ia.relay and ia.pump_next and ia.pend_on is None))):
+                # EU_STALL k 15,8 ms rel=1 = ylimaarainen isku). Rivit odottavat seuraavaa jaksoa (vanha polku enintaan 6 riviä).
+                # c1x: vain etumatkalla, ei pakkotulostusta: se pidensi keruun jalkeista kuroutumista (B-jono 17.12.2026)
+                if ((utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_PRINT_LEAD_US) if c1x else
+                        (len(out) > 6 or not vv or not ds or not (ia.relay or ia.pump_next or ia.pend_on is not None) or
+                         (stage_b and ia.relay and ia.pump_next and ia.pend_on is None))):
                     for line in out: print(line)
                     del out[:]
                 k_us = utime.ticks_diff(utime.ticks_us(), t)
@@ -1163,14 +1164,15 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # Vaiheissa 3-4 myos, kun rele on paalla ja seuraava jakso iskee (on_run, ks. vuoronvaraus EB_RATIO_MS:n alla)
                 # Ei kuitenkaan rampin loppulahestymisessa ennen pitoa: keruu 42 ms rele paalla ohittaa iskuja ja notkauttaa
                 # paineen (A+B shot 30 17.12.2026: t=12619 p5 8,69 -> 8,00, min 7,76; YLILYONTI-AB-LAITE-20261217.md)
-                on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None and \
-                    (ramp_done or p5 < target - EU_GC_RUN_MARGIN_BAR)
+                # Esto koskee molempia haaroja (c1x ohitti sen, B-jono 17.12.2026)
+                gc_approach = stage_b and not ramp_done and p5 >= target - EU_GC_RUN_MARGIN_BAR
+                on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None
                 # c1x: releen tilaehdot pois, keruu aina riittavalla etumatkalla (ydin 1 kaantaa jonosta keruun ajan)
                 c1 = 0
                 # Ei hallittua keruuta katkaisusta EU_GC_QUIET_MS:n ajan (kun jalkinousu on auki): keruu 40 ms pysayttaa silmukan
                 # notkahduksen aikana (ylilyonti 17.12.2026, id=2 63 ms katkaisusta). Koko valille pitoon (~0,6 s) ei: keko
                 # tayttyisi ja automaattinen keruu osuisi (esiuutto_smoke 14, 19); 200 ms:lla ja ylempana smoke 10, 14, 15 kaatuu
-                if vv and utime.ticks_diff(t, gc_t) >= EU_GC_MS * 1000 and not (coast_open and utime.ticks_diff(t, cut_t) < EU_GC_QUIET_MS * 1000) and \
+                if vv and utime.ticks_diff(t, gc_t) >= EU_GC_MS * 1000 and not (coast_open and utime.ticks_diff(t, cut_t) < EU_GC_QUIET_MS * 1000) and not gc_approach and \
                         ((c1x and utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_GC_LEAD_US) or
                          (not c1x and phase == 1 and p5 < target * EU_GC_RISE_FRAC) or
                          (not c1x and phase == 3 and cut_t is None and p5 < tgt_pre + EB_GC_RISE_FRAC * (target - tgt_pre)) or
