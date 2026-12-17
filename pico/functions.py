@@ -242,6 +242,7 @@ EU_PRINT_GAP_MS = 20         # loppurivien vali: USB-CDC:n lahetysjono on 256 ta
 # Esiuutto (vaihe 3) ja uutto bim:1 (vaihe 4, siirtyma ei koske jonoon); oletus 1 (BrewData.eu_c1x), c1x:0 = vanha polku.
 EU_C1X_START_MS = 150        # ydin 1 nayttaa ensimmaisen naytteen (CX_N > 0) tassa ajassa, muuten EU_C1X fail ja vanha polku
 EU_C1X_GC_LEAD_US = 42000    # hallittu keruu (Pico 2 W:lla ~36-39 ms) vain, kun etumatka on vahintaan tama
+EU_PRINT_BYTES = 256        # yhden jakson tulostus enintaan USB-CDC:n lahetysjonon verran (ei esto)
 EU_C1X_PRINT_LEAD_US = 15000 # tulostus (pisin ~10 ms, laite an) vain, kun etumatka on vahintaan tama
 EU_C1X_YIELD_LEAD_US = 30000 # asyncio-vuoro vain, kun rengas on luettu ja etumatka vahintaan tama (pisin varaus 28 ms, laite an)
 EU_C1X_FILL_US = 22000       # tapahtumien vali enintaan tama: kellon korjaus voi venyttaa kohtien valin ~35 ms:iin
@@ -761,6 +762,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     coast_open = False
     ramp_base = ramp_t = hold_t = end_t = sp_t = None
     ramp_done = ramp_above = False
+    eu_i = eu_d = 0.0           # integraali- ja D-osuus EU-riville (pidon alun ohjauksen pudotus 17.12.2026)
     windows = win_low = learned = 0
     p_max, rise_max, h_s, h_ss, h_n, duty_avg = 0.0, 0.0, 0.0, 0.0, 0, ff
     out = []
@@ -1095,6 +1097,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     # sen molemmin puolin. Nollaan rajattu duty tasasuuntasi kohinan lisaiskuiksi, eika integraali
                     # voinut korjata sita (anti-windup esti laskun, kun u <= 0): pidon 2 s keskiarvo +0,1...+0,4 bar
                     # (laite g 2,61; sovitettu malli +0,16, max +0,39 -> +0,04, max +0,13).
+                    eu_i, eu_d = EU_KI * integ, dterm
                     us = -1.0 if u < -1.0 else (1.0 if u > 1.0 else u)
                     d = 0.0 if us < 0.0 else us
                     if hold_t is not None:
@@ -1121,8 +1124,8 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     if stage_b and w is not None:
                         j = pf_n[0] & 15
                         pf_t[j] = utime.ticks_diff(t, t0) / 1000.0; pf_w[j] = w; pf_n[0] += 1
-                    out.append('EU %d %.2f %.2f %d %.2f %d p5=%.2f sd_us=%.0f rm=%d sk10=%d sk20=%d late=%d w=%s f=%s' % (
-                        utime.ticks_diff(t, t0) // 1000, p, sp, 1 if ia.relay else 0, d, phase, p5,
+                    out.append('EU %d %.2f %.2f %d %.2f %d p5=%.2f i=%.2f dd=%.2f sd_us=%.0f rm=%d sk10=%d sk20=%d late=%d w=%s f=%s' % (
+                        utime.ticks_diff(t, t0) // 1000, p, sp, 1 if ia.relay else 0, d, phase, p5, eu_i, eu_d,
                         clock.sd_us(t) if sd_t is None else sd_t, ia.removed, ia.skips10, ia.skips20, ia.late,
                         '-' if w is None else '%.1f' % w,
                         '-' if f is None else '%.2f' % f))
@@ -1149,11 +1152,18 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # Tulostus (~10 ms) samoilla ehdoilla kuin vuoro ja keruu: ei, kun rele jaisi paalle pysahdyksen yli (id=1 17.12.
                 # EU_STALL k 15,8 ms rel=1 = ylimaarainen isku). Rivit odottavat seuraavaa jaksoa (vanha polku enintaan 6 riviä).
                 # c1x: vain etumatkalla, ei pakkotulostusta: se pidensi keruun jalkeista kuroutumista (B-jono 17.12.2026)
+                # Yhteinen purku molemmille haaroille: kerralla vain USB-CDC:n
+                # 256 tavun jonoon mahtuvat rivit. Koko listan purku esti 40-46 ms 500 ms:n valein pidossa (sec=k,
+                # sk10 1 -> 14 pidon 1. sekunnissa, shot 30 fw 77a6a98, YLILYONTI-AB-LAITE-20261217.md)
                 if ((utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_PRINT_LEAD_US) if c1x else
                         (len(out) > 6 or not vv or not ds or not (ia.relay or ia.pump_next or ia.pend_on is not None) or
-                         (stage_b and ia.relay and ia.pump_next and ia.pend_on is None))):
-                    for line in out: print(line)
-                    del out[:]
+                         (stage_b and ia.relay and ia.pump_next and ia.pend_on is None))) and out:
+                    n_pr = b_pr = 0
+                    for line in out:
+                        b_pr += len(line) + 1
+                        if n_pr and b_pr > EU_PRINT_BYTES: break
+                        print(line); n_pr += 1
+                    del out[:n_pr]
                 k_us = utime.ticks_diff(utime.ticks_us(), t)
                 if k_us > k_max: k_max = k_us
                 if k_us > EU_STALL_US:
