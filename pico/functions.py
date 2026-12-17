@@ -403,7 +403,7 @@ class Iskuajastin:
         self.cx = self.cx_ok = self.cx_ev = self.cx_wt = self.cx_sm = None
         self.cx_ne = self.cx_ns = self.i_sw = self.i_sr = self.i_late = self.i_starve = 0
         self.cq = []
-        self.slot = self.slot1 = self.q_dl = self.ts = self.c1_seen = self.next_s = self.now = self.t = self.lag = 0
+        self.slot = self.slot1 = self.q_dl = self.ts = self.c1_seen = self.next_s = self.now = self.t = self.lag = self.s_raw = 0
         self.smp = self.dead = self.stalled = self.stroked = self.skip_late = self.was_on = self.start = False
         self.cur = True
         self.qe = None
@@ -631,22 +631,24 @@ class Iskuajastin:
         return self.u.ticks_diff(now, self.next_s) >= 0
 
     def sample(self, now, sensor):
-        """(aika, raaka-arvo): c1x renkaasta, muuten anturista PCAP_RATE_US:n valein."""
+        """Naytteen aika; raaka-arvo jaa self.s_raw:hon (ei monikkoa per nayte). c1x renkaasta, muuten anturista PCAP_RATE_US:n valein."""
         u = self.u
         if self.c1x:
             cx = self.cx
             r = cx[self.i_sr]
             j = (r % self.cx_ns) * 2
             cx[self.i_sr] = r + 1
-            return self.cx_sm[j], self.cx_sm[j + 1]
+            self.s_raw = self.cx_sm[j + 1]
+            return self.cx_sm[j]
         self.next_s = u.ticks_add(self.next_s, PCAP_RATE_US)
         if u.ticks_diff(now, self.next_s) > 0: self.next_s = u.ticks_add(now, PCAP_RATE_US)
-        return now, sensor.read_u16()
+        self.s_raw = sensor.read_u16()
+        return now
 
     def clk_slow(self, tq):
         """Kellon oppiminen vain, kun ikkunan keskipaine nousi edellisesta alle EB_CLK_RATE bar/s (ks. EB_CLK_RATE)."""
         clock = self.clock
-        pw = clock.iq_sum / clock.iq_n if clock.iq_n else 0.0
+        pw = clock.iq_mean()
         ok = self.p_wp is not None and (pw - self.p_wp) * 1e6 < EB_CLK_RATE * self.u.ticks_diff(tq, self.t_wp)
         self.p_wp, self.t_wp = pw, tq
         return ok
@@ -737,6 +739,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
         target, hold_us / 1e6, coast_s, coast_f, ff, EU_OFF_US, vv, free0 // 1024, 1 if c1x else 0))
     t0 = utime.ticks_us()
     clock = Verkkokello(t0)
+    clock.iq_cal(gain * PCAP_RAW_A, gain * PCAP_RAW_B + offset)
     clock.iq_start(t0)
     ia = Iskuajastin(utime, clock, RELAY_PUMP, pump_ratio_calculator, guard)
     dly = 0.0                     # c1x: paatoksen lisaviive (s) katkaisun ennusteessa ja jalkinousun opissa (EU_C1X_LAG_S)
@@ -756,7 +759,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     ia.set_relay(True)
     phase, reason = 1, 'stop'
     d, integ = 1.0, 0.0
-    cyc_s, cyc_n, hist = 0.0, 0, []
+    cyc_s, cyc_n, hist = 0, 0, []     # cyc_s: raaka-ADC-summa (kokonaisluku), muunnetaan baareiksi kerran jaksossa
     sp, last_slot, n_slot = target, None, 0
     cut_t = p_cut = rate_cut = peak = None
     coast_open = False
@@ -839,8 +842,8 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         utime.ticks_diff(t, t0) // 1000, ia.lag, 1 if ia.was_on else 0))
                 # Jaksokeskipaine: naytteet edellisesta paatoskohdasta tahan = yksi kellojakso
                 if c1x and cyc_n < cyc_min: cyc_min = cyc_n
-                p = cyc_s / cyc_n if cyc_n else (hist[-1] if hist else 0.0)
-                cyc_s, cyc_n = 0.0, 0
+                p = gain * (cyc_s / cyc_n * PCAP_RAW_A + PCAP_RAW_B) + offset if cyc_n else (hist[-1] if hist else 0.0)
+                cyc_s, cyc_n = 0, 0
                 brew_data.pressure = p
                 brew_data.pressure_filtered = p
                 hist.append(p)
@@ -1199,10 +1202,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
             # c1x: rengasnayte omalla ajallaan tq (ei, jos se kuuluu jo seuraavaan kohtaan: kasitellaan ensin)
             if ia.sample_due(now):
                 s0 = now
-                tq, raw = ia.sample(now, sensor)
-                bar = gain * (raw * PCAP_RAW_A + PCAP_RAW_B) + offset
-                cyc_s += bar; cyc_n += 1
-                clock.iq_add(tq, bar)
+                tq = ia.sample(now, sensor)
+                raw = ia.s_raw
+                cyc_s += raw; cyc_n += 1
+                clock.iq_add(tq, raw)
                 iq_lead_ok = (utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= 25000) if c1x else (
                     not (vv and ds and (ia.relay or ia.pump_next or ia.pend_on is not None) and
                          utime.ticks_diff(ia.slot, now) < EU_IQ_CLOSE_US))
@@ -2746,7 +2749,7 @@ async def pressure_clock_run(brew_data, utime, asyncio, target):
         print('VKELLO_VENT cycles=%d bar=%.2f' % (cycles, bar))
         if cycles >= MCAL_VENT_MAX_CYCLES: reason = 'vent_runaway'
         else: RELAY_SOLENOID.value(1); RELAY_PUMP.value(1)
-        t0 = next_t = utime.ticks_us(); clock = Verkkokello(t0)
+        t0 = next_t = utime.ticks_us(); clock = Verkkokello(t0); clock.iq_cal(gain * PCAP_RAW_A, gain * PCAP_RAW_B + offset)
         # Nousu paattyy, kun paine lakkaa nousemasta (kayttaja 23.9.2026: paine on kuristimen
         # seuraus, ei asetettava taso — sama tasannesaanto kuin pcap_settle). target > 0 lopettaa
         # nousun myos saavutettuna; vkello:0 = pelkka tasanne.
@@ -2759,10 +2762,11 @@ async def pressure_clock_run(brew_data, utime, asyncio, target):
             while utime.ticks_diff(next_t, utime.ticks_us()) > 0: pass
             now = utime.ticks_us()
             next_t = utime.ticks_add(next_t, PCAP_RATE_US)
-            bar = gain * (sensor.read_u16() * PCAP_RAW_A + PCAP_RAW_B) + offset
+            raw = sensor.read_u16()
+            bar = gain * (raw * PCAP_RAW_A + PCAP_RAW_B) + offset
             if pov.hit(bar): reason = 'overpressure'; break
             p_filt += (bar - p_filt) * alpha
-            clock.iq_add(now, bar)
+            clock.iq_add(now, raw)
             if clock.iq_ready(now):
                 res = clock.iq_close(now, learn=False)
                 clock.iq_start(now)
@@ -2807,13 +2811,14 @@ async def pressure_clock_run(brew_data, utime, asyncio, target):
                 while utime.ticks_diff(next_t, utime.ticks_us()) > 0: pass
                 now = utime.ticks_us()
                 next_t = utime.ticks_add(next_t, PCAP_RATE_US)
-                bar = gain * (sensor.read_u16() * PCAP_RAW_A + PCAP_RAW_B) + offset
+                raw = sensor.read_u16()
+                bar = gain * (raw * PCAP_RAW_A + PCAP_RAW_B) + offset
                 if pov.hit(bar): reason = 'overpressure'; break
                 if (j2 & PSTEP_FEED_MASK) == 0:
                     devsafe.feed(); r = _sweep_break(brew_data, 'vkello_abort') or tray_guard_poll(brew_data, utime, tray_state)
                     if r: reason = r; break
                     if utime.ticks_diff(now, t0) > PGAP_RUN_MAX_MS * 1000: reason = 'timeout'; break
-                clock.iq_add(now, bar)
+                clock.iq_add(now, raw)
                 if clock.iq_ready(now):
                     traja0 = clock.traja
                     res = clock.iq_close(now)
@@ -2907,7 +2912,7 @@ async def pressure_phase_sweep_run(brew_data, utime, asyncio, reps):
         print('VSWEEP_VENT cycles=%d bar=%.2f' % (cycles, bar))
         if cycles >= MCAL_VENT_MAX_CYCLES: reason = 'vent_runaway'
         else: RELAY_SOLENOID.value(1); RELAY_PUMP.value(1)
-        t0 = next_t = utime.ticks_us(); clock = Verkkokello(t0)
+        t0 = next_t = utime.ticks_us(); clock = Verkkokello(t0); clock.iq_cal(gain * PCAP_RAW_A, gain * PCAP_RAW_B + offset)
         p_filt = gain * (sensor.read_u16() * PCAP_RAW_A + PCAP_RAW_B) + offset
         alpha = (PCAP_RATE_US / 1000000.0) / PCAP_FILT_TAU
         plateau_j, plateau_bar, j, rise_done = 0, p_filt, 0, False
@@ -2923,7 +2928,8 @@ async def pressure_phase_sweep_run(brew_data, utime, asyncio, reps):
             while utime.ticks_diff(next_t, utime.ticks_us()) > 0: pass
             now = utime.ticks_us()
             next_t = utime.ticks_add(next_t, PCAP_RATE_US)
-            bar = gain * (sensor.read_u16() * PCAP_RAW_A + PCAP_RAW_B) + offset
+            raw = sensor.read_u16()
+            bar = gain * (raw * PCAP_RAW_A + PCAP_RAW_B) + offset
             if pov.hit(bar): reason = 'overpressure'; break
             if (j & PSTEP_FEED_MASK) == 0:
                 devsafe.feed(); r = _sweep_break(brew_data, 'vsweep_abort') or tray_guard_poll(brew_data, utime, tray_state)
@@ -2946,7 +2952,7 @@ async def pressure_phase_sweep_run(brew_data, utime, asyncio, reps):
                 if not rise_done and j >= VKELLO_REACH_MAX_MS: reason = 'noreach'
                 continue
             if state == 'iq':
-                clock.iq_add(now, bar)
+                clock.iq_add(now, raw)
                 if clock.iq_ready(now):
                     res = clock.iq_close(now)
                     if res is not None:
@@ -3706,6 +3712,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             mf0 = gc.mem_free() // 1024
             t0 = utime.ticks_us()
             clock = Verkkokello(t0)
+            clock.iq_cal(gain * PCAP_RAW_A, gain * PCAP_RAW_B + offset)
             clock.iq_start(t0)
             ia = Iskuajastin(utime, clock, RELAY_PUMP, pump_ratio_calculator, guard)
             ia.slot = utime.ticks_add(t0, EU_OFF_US)
@@ -3819,14 +3826,15 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         await heavy(t, None, y_ok or lead >= EU_IQ_CLOSE_US, calm, y_ok)
                     continue
                 if ia.sample_due(now):
-                    tq, raw = ia.sample(now, sensor)
+                    tq = ia.sample(now, sensor)
+                    raw = ia.s_raw
                     bar = gain * (raw * PCAP_RAW_A + PCAP_RAW_B) + offset
                     if bar > raw_max: raw_max = bar
                     if pov.hit(bar):
                         reason = 'overpressure'; break
                     cyc_s += bar; cyc_n += 1
                     if bar > cyc_hi: cyc_hi = bar
-                    clock.iq_add(tq, bar)
+                    clock.iq_add(tq, raw)
                     if clock.iq_ready(tq): iq_due = True
                     if rl_t is not None:
                         d = utime.ticks_diff(tq, rl_t)

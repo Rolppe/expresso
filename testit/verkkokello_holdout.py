@@ -108,15 +108,17 @@ def main():
     check('ticks-kierto 2^30', err <= 1 and same_lock, 'suurin reunaero %d us, lukko sama %s' % (err, same_lock))
 
     # 4. I/Q-polku: puhdas kosini, jonka reuna tunnetaan; paine x = c + A·cos(2π(t−e−LAG)/T).
+    IQ_RAW_PER_BAR = 3000.0                          # ~PCAP_RAW_A:n kayttoalue (1/0,000315 = 3175 raaka/bar)
     def run_iq(f_true, e0, amp, noise, secs, seed=11):
         rnd = random.Random(seed)
         T = 1e6 / f_true
         c = vk.Verkkokello(0)
+        c.iq_cal(1.0 / IQ_RAW_PER_BAR, 0.0)       # iq_add saa raaka-ADC:n kokonaislukuna (bar = raaka / IQ_RAW_PER_BAR)
         t = 0
         c.iq_start(t)
         while t < secs * 1e6:
             x = 7.0 + amp * math.cos(2 * math.pi * (t - e0 - vk.LAG_US) / T) + rnd.gauss(0, noise)
-            c.iq_add(t, x)
+            c.iq_add(t, round(x * IQ_RAW_PER_BAR))
             t += 1000
             if c.iq_ready(t):
                 c.iq_close(t); c.iq_start(t)

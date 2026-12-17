@@ -50,8 +50,14 @@ R_ISKU_GATE = 3     # |z| > 3 sd -> isku ei paivita kelloa (smoke 15.12.2026: mu
 P_ISKU_MIN_BAR = 7.0
 
 _TAB_N = 256
-_COS = [math.cos(2 * math.pi * i / _TAB_N) for i in range(_TAB_N)]
-_SIN = [math.sin(2 * math.pi * i / _TAB_N) for i in range(_TAB_N)]
+# I/Q-taulukot kokonaislukuina (Q13): iq_add laskee vain pienilla kokonaisluvuilla, jotka eivat varaa keko-oliota
+# (MicroPythonin liukuluvut ovat laatikoituja, 16 t/kpl; 1 kHz:n naytepolku varasi ~9 liukulukua/naytetta). Raaka-ADC (16 bit)
+# * Q13 < 2^30 mahtuu pieneen kokonaislukuun; tulo siirretaan _IQ_SH bittia ennen summaamista (summa < 2^30 ~250 naytteelle).
+_IQ_Q = 8192.0
+_IQ_SH = 8
+_IQ_RND = 1 << (_IQ_SH - 1)
+_COS = [round(math.cos(2 * math.pi * i / _TAB_N) * _IQ_Q) for i in range(_TAB_N)]
+_SIN = [round(math.sin(2 * math.pi * i / _TAB_N) * _IQ_Q) for i in range(_TAB_N)]
 
 
 class Verkkokello:
@@ -64,6 +70,8 @@ class Verkkokello:
         self.r = SIGMA1 * SIGMA1 / N_WIN + SIGMAW * SIGMAW
         self.q = Q_D * Q_D
         self.iq_n = 0
+        self.iq_a, self.iq_b = 1.0, 0.0       # raaka-ADC -> bar (iq_cal)
+        self.iq_Tq = self.iq_span = self.iq_si = self.iq_sq = self.iq_sc = self.iq_ss = self.iq_sum = 0
         self.last_amp, self.last_g = 0.0, -3
         self.amp_ref, self.gate_run, self.gated, self.rebased = None, 0, 0, 0
         self.p_ref, self.p_run, self.pgated = None, 0, 0
@@ -156,23 +164,34 @@ class Verkkokello:
         """sd: saman hetken sd_us(t), jos kutsuja laski sen jo."""
         return 2.5 * (self.sd_us(t) if sd is None else sd) < LOCK_US
 
+    def iq_cal(self, a, b):
+        """Paine (bar) = a * raaka + b: iq_add saa raaka-ADC-arvon kokonaislukuna, skaalaus tehdaan kerran ikkunassa (iq_close)."""
+        self.iq_a, self.iq_b = a, b
+
     def iq_start(self, t):
         self.iq_t0, self.iq_e, self.iq_T = t, self.edge(t), self.T
-        self.iq_scale = _TAB_N / self.iq_T
-        self.iq_si = self.iq_sq = self.iq_sc = self.iq_ss = self.iq_sum = 0.0
+        self.iq_Tq = int(self.iq_T * 16 + 0.5)    # jakso 1/16 us:n yksikossa (kokonaisluku, vaihe ilman liukulukuja)
+        span = N_WIN * self.iq_T                  # vakio ikkunalle: lasketaan kerran, ei iq_ready:ssa joka naytteella
+        self.iq_span = int(span) + (1 if span > int(span) else 0)
+        self.iq_si = self.iq_sq = self.iq_sc = self.iq_ss = self.iq_sum = 0
         self.iq_n = 0
 
-    def iq_add(self, t, x):
-        # Ei cos/sin-kutsuja tassa (1 kHz:n silmukka): valmis 256 alkion taulukko.
-        ph = utime.ticks_diff(t, self.iq_e) % self.iq_T
-        idx = round(ph * self.iq_scale) % _TAB_N
+    def iq_add(self, t, raw):
+        # Ei liukulukuja eika cos/sin-kutsuja tassa (1 kHz:n silmukka, ei keko-allokointia): vaihe kokonaislukuna
+        # taulukon indeksiksi (pyoristys lahimpaan), Q13-taulukot, summat kokonaislukuina.
+        Tq = self.iq_Tq
+        idx = ((((utime.ticks_diff(t, self.iq_e) << 12) + (Tq >> 1)) // Tq) & 255)
         c, s = _COS[idx], _SIN[idx]
-        self.iq_si += x * c; self.iq_sq += x * s
+        self.iq_si += (raw * c + _IQ_RND) >> _IQ_SH; self.iq_sq += (raw * s + _IQ_RND) >> _IQ_SH
         self.iq_sc += c; self.iq_ss += s
-        self.iq_sum += x; self.iq_n += 1
+        self.iq_sum += raw; self.iq_n += 1
+
+    def iq_mean(self):
+        """Ikkunan keskipaine (bar); 0.0 jos ikkuna on tyhja."""
+        return self.iq_a * (self.iq_sum / self.iq_n) + self.iq_b if self.iq_n else 0.0
 
     def iq_ready(self, t):
-        return utime.ticks_diff(t, self.iq_t0) >= N_WIN * self.iq_T
+        return utime.ticks_diff(t, self.iq_t0) >= self.iq_span
 
     def iq_abort(self):
         self.iq_n = 0
@@ -230,9 +249,12 @@ class Verkkokello:
     def iq_close(self, t, learn=True):
         n = self.iq_n
         if n == 0: return None
-        mean = self.iq_sum / n
-        I = self.iq_si - mean * self.iq_sc
-        Q = self.iq_sq - mean * self.iq_ss
+        mr = self.iq_sum / n
+        mean = self.iq_a * mr + self.iq_b
+        k = self.iq_a / _IQ_Q
+        sh = float(1 << _IQ_SH)
+        I = k * (sh * self.iq_si - mr * self.iq_sc)
+        Q = k * (sh * self.iq_sq - mr * self.iq_ss)
         amp = 2.0 * math.sqrt(I * I + Q * Q) / n
         self.iq_n = 0
         self.last_amp, self.last_g = amp, -2   # KURI-lokiin (K7 iskuvaje): -2 = alle AMP_MIN
