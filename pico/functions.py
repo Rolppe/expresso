@@ -1942,8 +1942,18 @@ def _cap_buf():
 # sensor's live gain/offset (classes.py:948, korjaus 1) — calibration is not identity.
 PCAP_RAW_A = 0.000314936
 PCAP_RAW_B = -3.522929
-PCAP_OVER_BAR = 11.0
-PCAP_OVER_N = 2              # peräkkäisten raakanäytteiden määrä rajan yli ennen katkaisua (24.11.2026)
+PCAP_OVER_MAX_BAR = 11.0     # kova ylaraja: pcapmax ei voi nostaa kattoa taman yli
+PCAP_OVER_MIN_BAR = 6.0      # alaraja: liian matala katto katkaisisi normaalin 9 bar ajon
+PCAP_OVER_BAR = 10.0         # saadettava katto (pcapmax:<bar>), RAM only: uudelleenkaynnistys ja flash palauttavat 10,0
+PCAP_OVER_N = 2             # peräkkäisten raakanäytteiden määrä rajan yli ennen katkaisua (24.11.2026)
+
+
+def set_pcap_cap(bar):
+    """Aseta raakapaineen katkaisukatto (RAM only), rajattuna PCAP_OVER_MIN_BAR..PCAP_OVER_MAX_BAR.
+    Palauttaa voimaan tulleen arvon. Katto ei voi ylittaa kovaa 11,0 baria."""
+    global PCAP_OVER_BAR
+    PCAP_OVER_BAR = min(PCAP_OVER_MAX_BAR, max(PCAP_OVER_MIN_BAR, float(bar)))
+    return PCAP_OVER_BAR
 
 
 class PcapOver:

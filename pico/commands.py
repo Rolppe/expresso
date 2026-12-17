@@ -2,7 +2,7 @@
 # COMMANDS — one dispatcher for BLE writes and serial "CMD <command>" lines (17.9.2026)
 # ============================================================================
 
-from functions import PCAP_GATE_PERIOD_US, PSWEEP_N_MAX, PSWEEP_MULT_MAX, PGAP_SPACING_MAX_MS
+from functions import set_pcap_cap, PCAP_GATE_PERIOD_US, PSWEEP_N_MAX, PSWEEP_MULT_MAX, PGAP_SPACING_MAX_MS
 
 
 class SerialLine:
@@ -570,6 +570,14 @@ def handle_command(brew_data, command):
         # Flow target g/s, runtime-only like fmode: (see above).
         try:
             brew_data.set_flow_target(_float_arg(command))
+        except Exception:
+            pass
+
+    elif command.startswith('pcapmax:'):
+        # Raakapaineen katkaisukatto (kswp/pcap/pstep/pgap/plen-ajot), pcapmax:<bar> rajattuna 6,0-11,0.
+        # RAM only: uudelleenkaynnistys ja flash palauttavat oletuksen 10,0. Kuittaus PCAPMAX=<bar>.
+        try:
+            print('PCAPMAX=%.2f' % set_pcap_cap(_float_arg(command)))
         except Exception:
             pass
 
