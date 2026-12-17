@@ -188,6 +188,20 @@ def main():
     gaps = [round((b - a) / K.CYC) for a, b in zip(st, st[1:])]
     check('7 kswp 25/s: iskuvalit 2 jaksoa (tauko poistaa tasan yhden iskun)', len(gaps) > 100 and set(gaps) == {2}, sorted(set(gaps)))
 
+    # 8. Avoin jaksotus (kayttaja 17.12.2026, MATRIISI.md aukko 1): lukituksen purku kswp-askeleessa ei palauta taytta
+    # syklia. Pakotettu purku (EU_PHASE_LOSS_US = 1 -> purku heti lukituksen jalkeen): iskutaajuus pysyy askeleen arvossa.
+    ol = F.EU_PHASE_LOSS_US
+    F.EU_PHASE_LOSS_US = 1
+    try:
+        bd = K.Bd(rate=0, phi_us=7300.0)
+        txt, t_call = run_steps(bd, [(10, 4000)], stall_hz=0.0, gc=False)
+    finally:
+        F.EU_PHASE_LOSS_US = ol
+    sl = step_lines(txt)
+    unl = int(E.field(txt, 'KURI_END', 'unl') or 0)
+    r = len([t for t in bd.plant.stroke_times if sl and sl[0][1] + 300 <= (t - t_call) / 1000.0 < sl[0][1] + 3900]) / 3.6
+    check('8 purku kswp:ssa: kuvio jatkuu (unl > 0, iskuja/s ~10, ei 50)', unl > 0 and abs(r - 10) < 2, (unl, r))
+
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
 

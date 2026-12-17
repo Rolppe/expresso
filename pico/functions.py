@@ -3736,7 +3736,11 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                             del ks[5][:]
                         if r:
                             reason = r; break
-                    if phase_ok:
+                    # Avoin jaksotus (kayttaja 17.12.2026, MATRIISI.md aukko 1): kun kswp-askeleet ovat alkaneet, purku ei
+                    # palauta taytta syklia (9 barin kuristimella ylilyonti); kuvio jatkaa opitulla T:lla ja vaihevirhe
+                    # siirtaa iskua enintaan puolijakson. Nappipolku (steps=None) ennallaan: purku -> taysi sykli.
+                    pat = phase_ok or (steps is not None and ks[3] is not None)
+                    if pat:
                         ia.decide_const(_kuri_on(ks[1], ks[0]))
                         ks[1] += 1
                     else:
@@ -3757,7 +3761,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         # Kuten uutossa: ikkunan sulku, kun seuraavaan kohtaan on EU_IQ_CLOSE_US; keruu hiljaisessa kohdassa
                         # (Iskuajastin.quiet) tai ennen lukitusta; vuoro myos, kun rele on paalla ja kohtaan on KURI_WORK_LEAD_US
                         lead = utime.ticks_diff(ia.slot, utime.ticks_us())
-                        calm = not phase_ok or ia.quiet()
+                        calm = not pat or ia.quiet()
                         y_ok = calm or (ia.pend_on is None and lead >= KURI_WORK_LEAD_US)
                         await heavy(t, None, y_ok or lead >= EU_IQ_CLOSE_US, calm, y_ok)
                     continue
