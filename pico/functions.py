@@ -3491,6 +3491,8 @@ KURI_SKIP_US = 2000          # raskas tyo vain ajallaan olleen paatoksen jalkeen
 
 
 KSWP_NOLOCK_MS = 15000       # kswp: ei lukitusta tassa ajassa -> ajo paattyy (askelajastin alkaa vasta lukituksesta)
+KSWP_CEIL_BAR = 9.5          # kswp: ei iskua, kun jakson raakapaine >= tama (kayttaja 17.12.2026, MATRIISI.md M3b2: 9 barin
+                             # kahvaa vasten 12/s nosti paineen 11,02 bariin -> overpressure). PCAP_OVER_BAR 11,0 alapuolella.
 KURI_FULL_BAR = 4.0          # alkunosto: taysi sykli jatkuu lukituksen jalkeen, kunnes paine >= tama (kayttaja 15.12.2026:
                              # "alkunostossa pitaa aina olla hetki pumppu taydella teholla, muuten taajuuskohdistus ei toimi")
 KURI_FULL_MS = 3000          # ... tai taytta tehoa on ajettu nain kauan (kahva irti: paine ei nouse); 9 barin kahvalla 4 -> 11 bar ~1,5 s
@@ -3578,6 +3580,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     T0_us = 0.0                  # V-3601: kellon jakso lukitushetkella; KURI_RLAG T0_us= (ajautuma = T_us - T0_us)
     e0_us = None                 # V-3601: kellon reuna lukitushetkella; KURI_RLAG Tavg_us= (saman ajon keskijakso reunoista)
     unlocks = 0                  # lukituksen purut (2.5*sd >= EU_PHASE_LOSS_US)
+    ceil_n = 0                   # kswp: kattosaadon ohittamat iskut (KSWP_CEIL_BAR); KURI_END ceil=
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
@@ -3745,6 +3748,11 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         ks[1] += 1
                     else:
                         ia.pump_next = True
+                    # Kattosaato (MATRIISI.md M3b2): kswp:ssa ei iskua jaksopaineen ollessa katossa; kuvion indeksi etenee
+                    # silti, joten taajuus palaa ennalleen paineen laskettua. Nappipolku (steps=None) ennallaan.
+                    if steps is not None and ia.pump_next and p >= KSWP_CEIL_BAR:
+                        ia.pump_next = False
+                        ceil_n += 1
                     # Kirjanpito, tauon alku (10 ms EU_OFF_US-kohdassa) ja seuraava kohta: Iskuajastin.book
                     r = ia.book(t, p)
                     if r:
@@ -3819,9 +3827,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             RELAY_SOLENOID.value(0)
     if clock is not None and learned:
         brew_data.mains_T_us = clock.T
-    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d lidx=%d lwr=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d' % (
+    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d lidx=%d lwr=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d ceil=%d' % (
         reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, lidx, lwr, jm[0], jm[1], jm[2], jm[3],
-        utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0))
+        utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0, ceil_n))
     rlm, rls, rln = _rl_stat(rl_z)
     gm, gs, gn = _rl_stat(rl_zg)
     # K7e 16.12.2026: yhtena merkkijonona z-lista (~2,4 kt) kaatui MemoryErroriin ajon jalkeen (keko pirstoutunut),

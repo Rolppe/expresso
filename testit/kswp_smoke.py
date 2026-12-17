@@ -202,6 +202,27 @@ def main():
     r = len([t for t in bd.plant.stroke_times if sl and sl[0][1] + 300 <= (t - t_call) / 1000.0 < sl[0][1] + 3900]) / 3.6
     check('8 purku kswp:ssa: kuvio jatkuu (unl > 0, iskuja/s ~10, ei 50)', unl > 0 and abs(r - 10) < 2, (unl, r))
 
+    # 9. Kattosaato (kayttaja 17.12.2026, MATRIISI.md M3b2): kuristin, jota vasten 25/s nostaisi paineen yli 11 barin
+    # (tasapaino 25 x 0,5 x 3,0 = 37,5 bar). Ilman kattoa ylipainesuoja katkaisee; katolla ajo paattyy kswp_done.
+    oc = F.KSWP_CEIL_BAR
+    F.KSWP_CEIL_BAR = 99.0
+    try:
+        bd = K.Bd(rate=0, delta=0.5, tau=3.0)
+        txt, _ = run_steps(bd, [(25, 6000)], stall_hz=0.0, gc=False)
+    finally:
+        F.KSWP_CEIL_BAR = oc
+    check('9 ilman kattoa: reason=overpressure (testi kuormittaa)', 'KURI_END reason=overpressure' in txt,
+          E.field(txt, 'KURI_END', 'reason'))
+    bd = K.Bd(rate=0, delta=0.5, tau=3.0)
+    txt, _ = run_steps(bd, [(25, 6000)], stall_hz=0.0, gc=False)
+    raw = float(E.field(txt, 'KURI_END', 'raw_max') or 99)
+    ceil = int(E.field(txt, 'KURI_END', 'ceil') or 0)
+    check('9 katolla: reason=kswp_done, raw_max < 11, ceil > 0', 'KURI_END reason=kswp_done' in txt and raw < 11.0 and ceil > 0,
+          (E.field(txt, 'KURI_END', 'reason'), raw, ceil))
+    bd = K.Bd(rate=0, phi_us=7300.0, delta=0.3)
+    txt, _ = run_steps(bd, [(10, 3000)], stall_hz=0.0, gc=False)
+    check('9 matala paine: ceil=0', E.field(txt, 'KURI_END', 'ceil') == '0', E.field(txt, 'KURI_END', 'ceil'))
+
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
 
