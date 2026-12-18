@@ -591,6 +591,19 @@ def handle_command(brew_data, command):
         except Exception:
             pass
 
+    elif command == 'devt:on' or command == 'devt:off':
+        # Dev mode (18.12.2026): RAM only, off after boot. Enables bt:off and bt 40-110 without saving.
+        brew_data.set_dev_mode(command == 'devt:on')
+        updated = True
+
+    elif command == 'bt:off' or command == 'bt:on':
+        # bt:off = heater held off (dev mode only); bt:on = heating resumes at the current bt
+        try:
+            brew_data.set_brew_off(command == 'bt:off')
+            updated = True
+        except Exception:
+            pass
+
     elif command.startswith('bt:'):
         try:
             brew_data.set_brew_temperature(_float_arg(command))

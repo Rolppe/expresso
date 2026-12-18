@@ -89,6 +89,10 @@ def live_payload(brew_data):
         # VALMIUSTILA (5.10.2026): the key rides only while standby holds - standby is IDLE-only, so the
         # packet carries the shortest mode string and stays within 240 B; a live packet without it means off.
         data['standby'] = True
+    if getattr(brew_data, 'dev_mode', False):
+        # Kehitystila (18.12.2026): one short key (packet limit 240 B), only while dev mode holds:
+        # dv=1 dev mode, dv=2 dev mode with bt:off (heater held off)
+        data['dv'] = 2 if brew_data.brew_off else 1
     return data
 
 

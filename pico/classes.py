@@ -95,6 +95,10 @@ class BrewStatsLogger:
 # on through a sensor fault. Checked in the setters so bt:, BLE and settings.txt all pass through it.
 SETPOINT_MAX_C = 150
 
+# Dev mode brew temperature window (devt:on): the app slider range 40-110 C, inside SETPOINT_MAX_C
+DEV_BT_MIN_C = 40
+DEV_BT_MAX_C = 110
+
 def _check_setpoint(value):
     # None comes from an old settings.txt without the key and keeps the old behaviour
     if value is not None and not (0 < value <= SETPOINT_MAX_C):
@@ -201,6 +205,11 @@ class BrewData:
         self.kswp_request       = None      # (step_s, [rates]) queued by kswp:<s>:<n1>,<n2>,...
         self.kswp_abort         = False
         self.dev_safe           = False
+        # Kehitystila (devt:on/off, 18.12.2026): RAM only, off after every boot. While on, bt: takes 40-110 C
+        # (not persisted: settings.txt keeps the saved value) and bt:off holds the heater off outside steam.
+        self.dev_mode           = False
+        self.brew_off           = False
+        self._bt_saved          = None
         # Remote pressure capture (pcap:<ms>): raw ADC waveform for mains-frequency analysis
         self.pcap_request       = None      # ms, queued by a command (200-2500)
         self.pcap_abort         = False
@@ -459,9 +468,41 @@ class BrewData:
 
     def set_brew_temperature(self, brew_temperature):
         print("set_brew_temperature")
+        if self.dev_mode and brew_temperature is not None:
+            if not (DEV_BT_MIN_C <= brew_temperature <= DEV_BT_MAX_C):
+                raise ValueError('dev bt out of range: %s' % brew_temperature)
+            self.brew_temperature = brew_temperature
+            self.brew_off = False
+            return                      # not persisted: reboot restores the saved value
         _check_setpoint(brew_temperature)
         self.brew_temperature = brew_temperature
         self.setting_changed = True
+
+    def set_dev_mode(self, enabled):
+        enabled = bool(enabled)
+        if enabled == self.dev_mode:
+            return
+        if enabled:
+            self._bt_saved = self.brew_temperature
+        else:
+            if self._bt_saved is not None:
+                self.brew_temperature = self._bt_saved
+            self._bt_saved = None
+            self.brew_off = False
+        self.dev_mode = enabled
+        print('DEVT %s bt=%s' % ('on' if enabled else 'off', self.brew_temperature))
+
+    def set_brew_off(self, enabled):
+        # bt:off: heater held off in every mode except STEAM; only while dev_mode is on
+        if enabled and not self.dev_mode:
+            raise ValueError('bt:off needs dev mode')
+        self.brew_off = bool(enabled)
+        print('DEVT brew_off=%s' % self.brew_off)
+
+    def get_saved_brew_temperature(self):
+        if self.dev_mode and self._bt_saved is not None:
+            return self._bt_saved
+        return self.brew_temperature
 
 
     def set_steam_temperature(self, steam_temperature):
@@ -2159,6 +2200,9 @@ class Thermostat:
                 # Heat only below target - heating speed; the cycler advances only then (as before)
                 self.heat_on = (boiler_temperature < (target_temperature - (heating_speed * 2))) and \
                     Thermostat.heat_cycler(self, boiler_temperature, target_temperature)
+        # Dev mode bt:off: no heating outside steam (sensor fault guard and relay guard stay in force)
+        if getattr(self.brew_data, 'brew_off', False) and mode != 'STEAM':
+            self.heat_on = False
         # The relay is written every pass so the guard sees it
         self.RELAY_HEATER.value(1 if self.heat_on else 0)
     

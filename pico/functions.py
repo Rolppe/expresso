@@ -4013,7 +4013,7 @@ def print_values(brew_data):
 
 def save_settings(brew_data, json_module):
     # Get settings from brew_data object
-    brew_temperature           = brew_data.get_brew_temperature()
+    brew_temperature           = brew_data.get_saved_brew_temperature()   # dev mode values are RAM only
     steam_temperature          = brew_data.get_steam_temperature()
     pre_infusion_time          = brew_data.get_pre_infusion_time()
     pressure_soft_release_time = brew_data.get_pressure_soft_release_time()
