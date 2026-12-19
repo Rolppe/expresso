@@ -291,6 +291,13 @@ class Link:
             self.drain(0.5)
             self.send(b'\x01')
             self.until(b'raw REPL; CTRL-B to exit\r\n>', 5)
+            # Pehmeä reset raw REPL:stä (Ctrl-D tyhjällä): VM ja kasa alustetaan puhtaaksi, eikä main.py käynnisty, kun
+            # reset tehdään raw-tilasta (MicroPython rp2 ajaa main.py:n vain tavallisen REPL-tilan jälkeen). Kasa-ansa
+            # V-4052: 19.12.2026 reset+flash-kortti kaatui silti MemoryErroriin, koska bootin main täytti kasan ennen Ctrl-C:tä.
+            # Laitekokeilua ei ole vielä tehty.
+            self.send(b'\x04')
+            self.until(b'soft reboot\r\n', 5)
+            self.until(b'raw REPL; CTRL-B to exit\r\n>', 8)
             return out
 
         try:
