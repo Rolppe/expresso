@@ -36,6 +36,8 @@ Usage:
                                         plateau, hold that pressure until the pump is unlimited
                                         (duty_avg >= 0.95 for 3 s); KLAMP lines until KLAMP_END
   pico_dev.py capture <seconds> [out]   print/save serial output (no interrupt)
+  pico_dev.py watch <wait_s> [out]      passive: send nothing, start recording at the first PI/PB/TS line the firmware
+                                        prints (brew switch change) and stop at PB_END/TS_END; NO_TRIGGER after wait_s (V-4053)
   pico_dev.py verify <MANIFEST.json>    SHA-256 of every file on the Pico vs. the manifest
   pico_dev.py watchdog-test             Ctrl-C and stop feeding: the Pico must reset itself (≤ 8 s)
   pico_dev.py flash <MANIFEST.json>     write the manifest's files from its folder over the serial link:
@@ -64,6 +66,7 @@ import glob
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -375,6 +378,62 @@ def capture(seconds, out_path=None, stop_marker=None, link=None):
             end = min(end, time.time() + 2)
     stamp('CAPTURE_END')
     return tail
+
+
+WATCH_TRIGGER = re.compile(rb'(?m)^(PI|PI_[A-Z_]+|PB_[A-Z_]+|TS_[A-Z_]+) ?')
+WATCH_STOP = (b'PB_END', b'TS_END')
+
+
+def watch(wait_s, out_path=None, max_run_s=180):
+    """Passive capture started by the firmware, not by the agent (T1, V-4053): sends nothing, waits for the
+    first PI/PB/TS line (the brew switch started a shot), records from that line to PB_END/TS_END (+2 s)."""
+    link = Link()
+    buf = b''
+    t_wait = time.time() + float(wait_s)
+    print('WATCH_WAIT %.0f s: press the brew switch' % float(wait_s))
+    m = None
+    while time.time() < t_wait:
+        try:
+            d = link.s.recv(65536)
+        except socket.timeout:
+            continue
+        if not d:
+            break
+        buf = (buf + d)[-8192:]
+        m = WATCH_TRIGGER.search(buf)
+        if m:
+            break
+    if not m:
+        print('NO_TRIGGER: no PI/PB/TS line in %.0f s (firmware did not react to the switch, or is in REPL)' % float(wait_s))
+        return 2
+    print('WATCH_TRIGGER %s' % time.strftime('%H:%M:%S'))
+    first = buf[m.start():]
+    sys.stdout.write(first.decode('utf-8', 'replace'))
+    sys.stdout.flush()
+    out = open(out_path, 'ab') if out_path else None
+    if out:
+        out.write(('# WATCH_TRIGGER %s\n' % time.strftime('%Y-%m-%dT%H:%M:%S%z')).encode())
+        out.write(first)
+        out.flush()
+    tail = first[-4096:]
+    end = time.time() + max_run_s
+    while time.time() < end:
+        try:
+            d = link.s.recv(65536)
+        except socket.timeout:
+            continue
+        if not d:
+            break
+        sys.stdout.write(d.decode('utf-8', 'replace'))
+        sys.stdout.flush()
+        if out:
+            out.write(d)
+            out.flush()
+        tail = (tail + d)[-4096:]
+        if any(k in tail for k in WATCH_STOP):
+            end = min(end, time.time() + 2)
+    print('WATCH_END')
+    return 0
 
 
 def shot(seconds, out_path=None):
@@ -851,6 +910,8 @@ def main(op):
         sys.exit(phold(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None))
     elif op == 'capture':
         capture(float(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else None)
+    elif op == 'watch':
+        sys.exit(watch(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None))
     elif op == 'verify':
         sys.exit(0 if verify(sys.argv[2]) else 1)
     elif op == 'flash':
@@ -865,7 +926,7 @@ def main(op):
         sys.exit(__doc__)
 
 
-OPS = ('safe', 'cmd', 'shot', 'hold', 'pcap', 'psweep', 'plen', 'pgap', 'vkello', 'vsweep', 'klamp', 'pstep', 'phold', 'capture',
+OPS = ('safe', 'cmd', 'shot', 'hold', 'pcap', 'psweep', 'plen', 'pgap', 'vkello', 'vsweep', 'klamp', 'pstep', 'phold', 'capture', 'watch',
        'verify', 'flash', 'manifest', 'watchdog-test', 'restore')
 
 if __name__ == '__main__':
