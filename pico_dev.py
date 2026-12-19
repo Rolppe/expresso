@@ -37,7 +37,8 @@ Usage:
                                         (duty_avg >= 0.95 for 3 s); KLAMP lines until KLAMP_END
   pico_dev.py capture <seconds> [out]   print/save serial output (no interrupt)
   pico_dev.py watch <wait_s> [out]      passive: send nothing, start recording at the first PI/PB/TS line the firmware
-                                        prints (brew switch change) and stop at PB_END/TS_END; NO_TRIGGER after wait_s (V-4053)
+                                        prints (brew switch change) and stop at PB_END/TS_END; NO_TRIGGER after wait_s (V-4053);
+                                        wait_s 0 = wait without limit
   pico_dev.py verify <MANIFEST.json>    SHA-256 of every file on the Pico vs. the manifest
   pico_dev.py watchdog-test             Ctrl-C and stop feeding: the Pico must reset itself (≤ 8 s)
   pico_dev.py flash <MANIFEST.json>     write the manifest's files from its folder over the serial link:
@@ -389,8 +390,9 @@ def watch(wait_s, out_path=None, max_run_s=180):
     first PI/PB/TS line (the brew switch started a shot), records from that line to PB_END/TS_END (+2 s)."""
     link = Link()
     buf = b''
-    t_wait = time.time() + float(wait_s)
-    print('WATCH_WAIT %.0f s: press the brew switch' % float(wait_s))
+    unlimited = float(wait_s) <= 0   # wait_s 0 = wait forever: the switch press may come tomorrow (user 19.12.2026)
+    t_wait = float('inf') if unlimited else time.time() + float(wait_s)
+    print('WATCH_WAIT %s: press the brew switch' % ('unlimited' if unlimited else '%.0f s' % float(wait_s)))
     m = None
     while time.time() < t_wait:
         try:
@@ -434,6 +436,17 @@ def watch(wait_s, out_path=None, max_run_s=180):
             end = min(end, time.time() + 2)
     print('WATCH_END')
     return 0
+
+
+def bootcap(seconds, out_path=None):
+    """Soft-reboot from the normal REPL (Ctrl-C, Ctrl-D: runs boot.py/main.py) and record the output on the SAME
+    connection, so a boot traceback or MemoryError is not lost to a reconnect (19.12.2026: capture after safe was empty).
+    Relays: main.py's own start-up drives them; run only on a card (reset)."""
+    link = Link()
+    link.send(b'\x03\x03')
+    link.drain(0.5)
+    link.send(b'\x04')
+    return capture(float(seconds), out_path, link=link)
 
 
 def shot(seconds, out_path=None):
@@ -910,6 +923,8 @@ def main(op):
         sys.exit(phold(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None))
     elif op == 'capture':
         capture(float(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else None)
+    elif op == 'bootcap':
+        bootcap(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
     elif op == 'watch':
         sys.exit(watch(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None))
     elif op == 'verify':
@@ -926,7 +941,7 @@ def main(op):
         sys.exit(__doc__)
 
 
-OPS = ('safe', 'cmd', 'shot', 'hold', 'pcap', 'psweep', 'plen', 'pgap', 'vkello', 'vsweep', 'klamp', 'pstep', 'phold', 'capture', 'watch',
+OPS = ('safe', 'cmd', 'shot', 'hold', 'pcap', 'psweep', 'plen', 'pgap', 'vkello', 'vsweep', 'klamp', 'pstep', 'phold', 'capture', 'bootcap', 'watch',
        'verify', 'flash', 'manifest', 'watchdog-test', 'restore')
 
 if __name__ == '__main__':
