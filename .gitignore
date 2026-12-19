@@ -16,3 +16,6 @@ pico/local_config.py
 # macOS metadata
 ._*
 .DS_Store
+
+# mpy-setti (pico_dev.py mpy), rakennetaan uudelleen lähteestä
+pico-mpy/
