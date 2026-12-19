@@ -46,11 +46,15 @@ except Exception as e:
 # Same fragmentation for the other lazy modules (SMART_TRAY init fail at boot 19.12.2026, V-4052): compile them here,
 # before diagnet and the Wi-Fi stack take the contiguous blocks. The later imports find them in sys.modules.
 # scale first: boot 192bc3fb 19.12.2026 `SCALE none: memory allocation failed, 2560 B` came from `from scale import Scale`.
-for _m in ('scale', 'smart_tray', 'scalecal', 'wifilink'):
+# diagnet too: after the scale preload `import diagnet` itself hit MemoryError 2560 B (main.py line 62, bootcap 19.12.2026).
+# Largest sources first; gc.collect() after each frees the compiler's garbage before the next compile.
+import gc
+for _m in ('scale', 'diagnet', 'smart_tray', 'scalecal', 'wifilink'):
     try:
         __import__(_m)
     except Exception as e:
         print('PRELOAD fail %s: %r' % (_m, e))
+    gc.collect()
 
 
 # ============================================================================
