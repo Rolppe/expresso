@@ -14,13 +14,11 @@ import time
 import adafruit_max31865  as max31865
 import asyncio
 # PRELOAD (V-4051/V-4052, 19.12.2026): the heap fragments as the big modules load. The preload after them left no
-# 2560 B block for the lazy asyncio.gather load in async_main (MemoryError, main exited at boot). So load the lazy
-# pieces here, right after asyncio, while the heap is clean.
+# 2560 B block for the lazy asyncio.gather load in async_main (MemoryError, main exited at boot). So load
+# asyncio.gather here, right after asyncio, while the heap is clean. The small modules (math, array, pump_curve,
+# verkkokello) load after the big imports below: loaded here they took the contiguous block that
+# `from functions import` needs (MemoryError 8635 B at boot, bootcap 19.12.2026).
 asyncio.gather
-import math
-import array
-import pump_curve
-import verkkokello
 
 # IMPORT FUNCTIONS, CLASSES AND CONFIGURATIONS
 from machine            import Pin, ADC
@@ -33,6 +31,12 @@ from brew_logger        import BrewSessionLogger, brew_log_service
 from secrets            import ssid, password
 from preset             import FEATURES, PINS, MAX31865_CONFIG, TARGET_TEMPERATURES, DIAGNET, BLE
 from backflush          import run_backflush
+
+# Small lazy modules after the big imports (see PRELOAD note above)
+import math
+import array
+import pump_curve
+import verkkokello
 
 
 # ============================================================================
