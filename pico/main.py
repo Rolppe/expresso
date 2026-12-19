@@ -26,6 +26,14 @@ from secrets            import ssid, password
 from preset             import FEATURES, PINS, MAX31865_CONFIG, TARGET_TEMPERATURES, DIAGNET, BLE
 from backflush          import run_backflush
 
+# PRELOAD (V-4051, 19.12.2026): pre_infusion_phased imports these lazily; after boot the heap is fragmented and the
+# cold pump_curve import died with MemoryError (2560 B) at the first brew-switch press, ending main. Import them
+# here while the heap is clean so the later `from ... import` is only a sys.modules lookup.
+import math
+import array
+import pump_curve
+import verkkokello
+
 
 # ============================================================================
 # INITIALIZATION
