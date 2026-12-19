@@ -293,6 +293,13 @@ class Link:
             print('LINK_REOPEN raw REPL silent, reopening bridge')
             self.reopen()
             out = enter_raw()
+        # Bootissa kaatunut main jättää kasan täyteen (V-4052: MemoryError 2560 tavun koodin käännöksessä):
+        # pudota ladatut moduulit ja kerää roskat ennen ensimmäistä exec-kutsua. Ei GPIO-kosketusta.
+        self.send(b"import gc,sys\nfor k in list(sys.modules):\n if k not in ('gc','sys','devsafe','machine','utime','time','micropython'): del sys.modules[k]\ngc.collect()\nprint('MEM_FREE', gc.mem_free())\n\x04")
+        try:
+            print(self.until(b'\x04>', 10).decode('utf-8', 'replace').strip()[-120:])
+        except LinkTimeout as e:
+            print('MEM_FREE_FAIL %s' % e)
         res = self.exec("try:\n import devsafe\n ok = devsafe.enter()\nexcept ImportError:\n"
                         " from machine import Pin\n for n in (11, 12, 13): Pin(n, Pin.OUT, value=0).value(0)\n"
                         " ok = [Pin(n).value() for n in (11, 12, 13)] == [0, 0, 0]\n print('NO_DEVSAFE relays off ok=%s' % ok)\n"
