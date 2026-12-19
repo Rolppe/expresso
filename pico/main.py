@@ -43,6 +43,13 @@ try:
     import water_tank
 except Exception as e:
     print('WATER_TANK preload fail: %r' % (e,))
+# Same fragmentation for the other lazy modules (SMART_TRAY init fail at boot 19.12.2026, V-4052): compile them here,
+# before diagnet and the Wi-Fi stack take the contiguous blocks. The later imports find them in sys.modules.
+for _m in ('smart_tray', 'scalecal', 'wifilink'):
+    try:
+        __import__(_m)
+    except Exception as e:
+        print('PRELOAD fail %s: %r' % (_m, e))
 
 
 # ============================================================================
