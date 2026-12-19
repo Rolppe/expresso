@@ -280,6 +280,10 @@ class Link:
             out = self.drain(1.0)
             self.send(b'\x02')
             self.drain(0.3)
+            # Kasa voi olla niin täynnä, ettei raw REPL:n koodin käännös (2560 tavua) mahdu (19.12.2026, MEM_FREE-vaihe
+            # kaatui MemoryErroriin): kerää roskat ensin tavallisessa REPL:ssä, jonka rivikäännös on pieni.
+            self.send(b'import gc;gc.collect()\r\n')
+            self.drain(0.5)
             self.send(b'\x01')
             self.until(b'raw REPL; CTRL-B to exit\r\n>', 5)
             return out
