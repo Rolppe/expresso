@@ -37,6 +37,12 @@ import math
 import array
 import pump_curve
 import verkkokello
+# water_tank (10 kB source) compiled after diagnet/wifilink found no contiguous 2560 B block (WATER_TANK init fail,
+# bootit 1c362e14/49b980ef/16a32bdc 19.12.2026, V-4052), so load it here while the heap is still unfragmented.
+try:
+    import water_tank
+except Exception as e:
+    print('WATER_TANK preload fail: %r' % (e,))
 
 
 # ============================================================================
