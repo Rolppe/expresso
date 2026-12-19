@@ -282,7 +282,12 @@ class Link:
             self.drain(0.3)
             # Kasa voi olla niin täynnä, ettei raw REPL:n koodin käännös (2560 tavua) mahdu (19.12.2026, MEM_FREE-vaihe
             # kaatui MemoryErroriin): kerää roskat ensin tavallisessa REPL:ssä, jonka rivikäännös on pieni.
-            self.send(b'import gc;gc.collect()\r\n')
+            # b3ca3f3 ei riittänyt (laitekokeilu 19.12.2026): kaatunut main.py on ajettu __main__-nimiavaruudessa, joten sen
+            # tuonnit (functions, classes ...) pysyvät elossa ja gc.collect() ei vapauta niitä. Pudota ne ja ladatut moduulit
+            # yhdellä rivillä (lyhyt käännös) ennen keräystä.
+            self.send(b"import gc,sys;[globals().pop(k) for k in list(globals()) if k[:2]!='__' and k not in ('gc','sys')];"
+                      b"[sys.modules.pop(k) for k in list(sys.modules) if k not in ('gc','sys','devsafe','machine','utime','time','micropython','builtins')];"
+                      b"gc.collect()\r\n")
             self.drain(0.5)
             self.send(b'\x01')
             self.until(b'raw REPL; CTRL-B to exit\r\n>', 5)
