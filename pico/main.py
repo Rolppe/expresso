@@ -255,8 +255,16 @@ async def local_program(brew_data):
     # MAIN LOOP - LOCAL PROGRAM
     # ============================================================================
         
+    _sw_brew_prev = SWITCH_BREW.value()
+
     while True:
-        
+
+        # Uuttonapin muutos serialiin (V-4053): capture voi käynnistyä käyttäjän toiminnasta
+        _sw_brew = SWITCH_BREW.value()
+        if _sw_brew != _sw_brew_prev:
+            _sw_brew_prev = _sw_brew
+            print('SW_BREW', _sw_brew)
+
         # Get brew settings from brew_data object
         if brew_data.get_setting_changed():
             save_settings(brew_data, json)
