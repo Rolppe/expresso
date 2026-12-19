@@ -44,6 +44,11 @@ Usage:
   pico_dev.py flash <MANIFEST.json>     write the manifest's files from its folder over the serial link:
                                         devsafe, changed files to <name>.new and SHA-256 checked, then
                                         renamed, full verify, reset (VERIFIED n/n, FLASH_OK/FLASH_FAIL)
+  pico_dev.py mpy <MANIFEST.json> <out>  precompile the manifest's .py files (not boot.py, main.py) with
+                                        mpy-cross (MPY_CROSS or mpy-cross on PATH, must emit mpy v6) into
+                                        <out>, copy the rest, write <out>/MANIFEST.json; flash of that
+                                        manifest removes every /X.py that a /X.mpy entry replaces
+                                        (a .py wins the import over a .mpy, V-4052)
   pico_dev.py manifest <MANIFEST.json>  rewrite the manifest from the files beside it; entries without a
                                         local file (secrets.py) are kept as they are, local_config.py is
                                         left out (flash writes it when it exists)
@@ -651,6 +656,10 @@ def pico_sha(link, name):
 
 def verify_link(link, manifest, results=None):
     bad = n = 0
+    for name in shadowed(manifest):
+        if pico_sha(link, name) != 'missing':
+            bad += 1
+            print('%-32s SHADOWS %s.mpy' % (name, name[:-3]))
     for e in manifest:
         if e.get('skipped'):
             continue
@@ -706,6 +715,62 @@ def manifest(manifest_path):
 # Files that exist only in this checkout and on the Pico (.gitignore): kept out of MANIFEST.json and
 # written by flash when present, so the committed manifest stays the same for everyone.
 LOCAL_ONLY = ('/local_config.py',)
+
+MPY_CROSS = os.environ.get('MPY_CROSS') or shutil.which('mpy-cross') or 'mpy-cross'
+MPY_KEEP_PY = ('/boot.py', '/main.py')   # firmware entry points are run as .py
+
+
+def mpy(manifest_path, out_dir):
+    # .mpy set from a .py manifest (UUTTO-PIM1-ANALYYSI-20261216.md, V3): bytecode compiled here does not
+    # take the Pico's heap at import. Entries without a local file (secrets.py) are kept as they are.
+    # -march=armv7emsp: the Pico 2 W (RP2350); the flag only matters for native/viper code, of which there is none.
+    base = os.path.dirname(os.path.abspath(manifest_path))
+    out = os.path.abspath(out_dir)
+    if out == base:
+        print('MPY_FAIL out is the source folder')
+        return False
+    try:
+        ver = subprocess.run([MPY_CROSS, '--version'], capture_output=True, text=True, timeout=10).stdout
+    except OSError as exc:
+        print('MPY_FAIL %s: %s' % (MPY_CROSS, exc))
+        return False
+    if 'mpy v6' not in ver:
+        print('MPY_FAIL %s emits %r, the Pico needs mpy v6' % (MPY_CROSS, ver.strip()))
+        return False
+    src_entries = json.load(open(manifest_path))
+    entries = []
+    for e in src_entries:
+        src = base + e['name']
+        if e.get('skipped') or not os.path.exists(src):
+            entries.append(e)
+            print('KEPT %s (no local file)' % e['name'])
+            continue
+        name = e['name']
+        if name.endswith('.py') and name not in MPY_KEEP_PY:
+            name = name[:-3] + '.mpy'
+        dst = out + name
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        if name == e['name']:
+            shutil.copyfile(src, dst)
+        else:
+            r = subprocess.run([MPY_CROSS, '-march=armv7emsp', '-s', e['name'][1:], '-o', dst, src],
+                               capture_output=True, text=True, timeout=60)
+            if r.returncode != 0:
+                print('MPY_FAIL %s: %s' % (e['name'], (r.stderr or r.stdout).strip()[-300:]))
+                return False
+        entries.append({'name': name, 'sha256': local_sha(dst), 'size': os.path.getsize(dst)})
+    with open(os.path.join(out, 'MANIFEST.json'), 'w') as f:
+        json.dump(entries, f, indent=2)
+        f.write('\n')
+    print('MPY_OK %s: %d entries, %d -> %d B' % (out, len(entries), sum(e.get('size', 0) for e in src_entries),
+                                                  sum(e.get('size', 0) for e in entries)))
+    return True
+
+
+def shadowed(manifest):
+    # /X.py next to a /X.mpy entry wins the import, so the .mpy would never run (V-4052)
+    names = {e['name'] for e in manifest}
+    return [n[:-4] + '.py' for n in sorted(names) if n.endswith('.mpy') and n[:-4] + '.py' not in names]
 
 
 POST_RESET_S = 60       # deadline for the post-reset reconnect + verify
@@ -819,6 +884,10 @@ def flash(manifest_path, force=False):
         for e in todo:
             link.exec("import os\ntry:\n os.remove(%r)\nexcept OSError:\n pass\nos.rename(%r, %r)"
                       % (e['name'], e['name'] + '.new', e['name']))
+        for name in shadowed(manifest):
+            if pico_sha(link, name) != 'missing':
+                link.exec("import os\nos.remove(%r)" % name)
+                print('REMOVED %s (shadowed %s.mpy)' % (name, name[:-3]))
     except Exception as exc:
         print('FLASH_FAIL %s' % exc)
         for e in todo:
@@ -948,6 +1017,8 @@ if __name__ == '__main__':
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     op = sys.argv[1]
+    if op == 'mpy' and len(sys.argv) > 3:
+        sys.exit(0 if mpy(sys.argv[2], sys.argv[3]) else 1)
     if op == 'manifest' and len(sys.argv) > 2:
         sys.exit(0 if manifest(sys.argv[2]) else 1)
     if op == 'charger' and len(sys.argv) > 2 and sys.argv[2] in ('on', 'off'):
