@@ -1168,8 +1168,9 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 if k_us > k_max: k_max = k_us
                 if k_us > EU_STALL_US:
                     stall_n += 1
-                    out.append('EU_STALL t_ms=%d sec=k us=%d rel=%d' % (
-                        utime.ticks_diff(t, t0) // 1000, k_us, 1 if ia.relay else 0))
+                    # acc/pn/miss: kiinniajon tila GC:n jalkeen (GC pidossa 19.12.2026: piikki 10,44 bar, UUTTO-ANALYYSI-20261220.md)
+                    out.append('EU_STALL t_ms=%d sec=k us=%d rel=%d acc=%.2f pn=%d miss=%d' % (
+                        utime.ticks_diff(t, t0) // 1000, k_us, 1 if ia.relay else 0, ia.acc, 1 if ia.pump_next else 0, ia.miss))
                 # Hallittu keruu: rele pois ja seuraava jakso tauko, joten keruun pysahdys vain pidentaa taukoa.
                 # Vaiheissa 3-4 myos, kun rele on paalla ja seuraava jakso iskee (on_run, ks. vuoronvaraus EB_RATIO_MS:n alla)
                 # Ei kuitenkaan rampin loppulahestymisessa ennen pitoa: keruu 42 ms rele paalla ohittaa iskuja ja notkauttaa
