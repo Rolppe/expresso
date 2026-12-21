@@ -253,7 +253,8 @@ check('main.py: all three switches note activity', all(s in loop[:loop.index('th
 fsrc = open(os.path.join(HERE, '..', 'pico', 'functions.py')).read()
 hw = fsrc[fsrc.index('async def hot_water_run('):]
 check('main.py: brew and tshot branches note activity on return, hot water via hot_water_run',
-      loop.count('brew_data.note_activity(utime.ticks_ms()') == 2 and 'await hot_water_run(' in loop and
+      all("brew_data.note_activity(utime.ticks_ms(), '%s')" % r in loop for r in ('switch', 'tshot')) and
+      'await hot_water_run(' in loop and
       "brew_data.note_activity(utime.ticks_ms(), 'switch')" in hw)
 
 # classes.py wiring: update_standby does not import utime locally (EXPRESSO-STANDBY-IMPORT-UTIME)

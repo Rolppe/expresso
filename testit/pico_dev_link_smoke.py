@@ -68,6 +68,8 @@ except pico_dev.LinkTimeout as e:
 def good_send(sock, data):
     if data == b'\x01':
         sock.chunks.append(b'raw REPL; CTRL-B to exit\r\n>')
+    elif data == b'\x04':  # soft reset from raw REPL (enter_devsafe, V-4052)
+        sock.chunks += [b'soft reboot\r\n', b'raw REPL; CTRL-B to exit\r\n>']  # until() drops bytes after its marker
     elif data.endswith(b'\x04'):
         sock.chunks.append(b'OK SAFE_OK\r\n\x04\x04>')
 

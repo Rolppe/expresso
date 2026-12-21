@@ -88,7 +88,7 @@ def main():
         check('asetusarvo %s %s' % (v, 'hyvaksytaan' if ok else 'hylataan'), got == ok)
 
     class TempBD:
-        def __init__(self): self.brew_temperature = 97; self.setting_changed = False
+        def __init__(self): self.brew_temperature = 97; self.setting_changed = False; self.dev_mode = False
         set_brew_temperature = classes.BrewData.set_brew_temperature
         def note_activity(self, now_ms, reason): pass
     tb = TempBD()

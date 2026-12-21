@@ -64,6 +64,7 @@ class MockBrewData:
         self.setting_changed = False
 
     def get_brew_temperature(self): return self.brew_temperature
+    def get_saved_brew_temperature(self): return self.brew_temperature  # classes.py: no dev mode in mock
     def set_brew_temperature(self, v):
         if v > 150.0 or v < 0.0:
             raise ValueError("setpoint out of range: %s" % v)

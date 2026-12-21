@@ -184,7 +184,7 @@ bd2 = types.SimpleNamespace(weight=None, tare_abs_g=5.0)
 check('tare without reading -> False, keeps old', SC.tare(bd2) is False and bd2.tare_abs_g == 5.0)
 
 # ---- commands.handle_command routing ----------------------------------------------------------------
-sys.modules['functions'] = types.SimpleNamespace(PCAP_GATE_PERIOD_US=1, PSWEEP_N_MAX=1, PSWEEP_MULT_MAX=1,
+sys.modules['functions'] = types.SimpleNamespace(set_pcap_cap=lambda bar: bar, PCAP_GATE_PERIOD_US=1, PSWEEP_N_MAX=1, PSWEEP_MULT_MAX=1,
                                                  PGAP_SPACING_MAX_MS=1)
 import commands as C  # noqa: E402
 s = FakeScale()
