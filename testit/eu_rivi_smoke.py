@@ -2,7 +2,7 @@
 """testit/eu_rivi_smoke.py — EU-rivin ja uuttosilmukan allokaatioiden smoke-testi (EXPRESSO-EU-RIVI-KOKONAISLUVUT).
 
 Todentaa:
-1. functions.py:n pre_infusion_phased-silmukassa käytetään in-place-tyhjennystä 'del out[:]'
+1. functions.py:n pre_infusion_phased-silmukassa käytetään in-place-purkua 'del out[:n]' (tai 'del out[:]'; osittainen purku 69140ce)
    uuden 'out = []' -listan luomisen sijaan jokaisessa 20 ms jaksossa.
 2. Generator-lauseke 'sum(len(x) + 1 for x in out)' on poistettu silmukan tieltä.
 3. EU-rivin lokitus inlinettaa w- ja f-kentät suoraan päämerkkijonoon ilman väliaikaista 'w=... f=...' -merkkijonoa.
@@ -50,7 +50,8 @@ def main():
             break
     check('pre_infusion_phased löytyi', pip_func is not None)
 
-    # Tarkista että pre_infusion_phased-rungosta löytyy 'del out[:]' ja ei löydy 'out = []' silmukan sisältä
+    # Tarkista että pre_infusion_phased-rungosta löytyy 'del out[:n]' tai 'del out[:]' (alusta purku, sama lista)
+    # ja ei löydy 'out = []' silmukan sisältä
     has_del_out_slice = False
     has_out_reassign_in_loop = False
     for node in ast.walk(pip_func):
@@ -58,7 +59,7 @@ def main():
             for target in node.targets:
                 if isinstance(target, ast.Subscript):
                     if isinstance(target.value, ast.Name) and target.value.id == 'out':
-                        if isinstance(target.slice, ast.Slice) and target.slice.lower is None and target.slice.upper is None:
+                        if isinstance(target.slice, ast.Slice) and target.slice.lower is None and target.slice.step is None:
                             has_del_out_slice = True
         elif isinstance(node, ast.While):
             for subnode in ast.walk(node):
@@ -68,7 +69,7 @@ def main():
                             if isinstance(subnode.value, ast.List) and len(subnode.value.elts) == 0:
                                 has_out_reassign_in_loop = True
 
-    check('pre_infusion_phased käyttää del out[:]', has_del_out_slice)
+    check('pre_infusion_phased käyttää del out[:n] (in-place)', has_del_out_slice)
     check('pre_infusion_phased ei luo out = [] silmukassa', not has_out_reassign_in_loop)
 
     # Tarkista ettei silmukassa ole generaattorisummaa sum(len(x) + 1 for x in out)
