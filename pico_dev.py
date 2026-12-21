@@ -36,8 +36,8 @@ Usage:
                                         plateau, hold that pressure until the pump is unlimited
                                         (duty_avg >= 0.95 for 3 s); KLAMP lines until KLAMP_END
   pico_dev.py capture <seconds> [out]   print/save serial output (no interrupt)
-  pico_dev.py watch <wait_s> [out]      passive: send nothing, start recording at the first PI/PB/TS line the firmware
-                                        prints (brew switch change) and stop at PB_END/TS_END; NO_TRIGGER after wait_s (V-4053);
+  pico_dev.py watch <wait_s> [out]      passive: send nothing, start recording at the first PI/PB/TS/EU_START/EB_ line the
+                                        firmware prints (brew switch change) and stop at PB_END/TS_END/BREW_COMPLETE (max 600 s); NO_TRIGGER after wait_s (V-4053);
                                         wait_s 0 = wait without limit
   pico_dev.py verify <MANIFEST.json>    SHA-256 of every file on the Pico vs. the manifest
   pico_dev.py watchdog-test             Ctrl-C and stop feeding: the Pico must reset itself (≤ 8 s)
@@ -389,13 +389,15 @@ def capture(seconds, out_path=None, stop_marker=None, link=None):
     return tail
 
 
-WATCH_TRIGGER = re.compile(rb'(?m)^(PI|PI_[A-Z_]+|PB_[A-Z_]+|TS_[A-Z_]+) ?')
-WATCH_STOP = (b'PB_END', b'TS_END')
+WATCH_TRIGGER = re.compile(rb'(?m)^(PI|PI_[A-Z_]+|PB_[A-Z_]+|TS_[A-Z_]+|EU_START|EB_[A-Z0-9_]+) ?')
+WATCH_STOP = (b'PB_END', b'TS_END', b'BREW_COMPLETE')
+WATCH_STOP_GRACE_S = 3   # EB_* summary lines may follow BREW_COMPLETE
 
 
-def watch(wait_s, out_path=None, max_run_s=180):
+def watch(wait_s, out_path=None, max_run_s=600):
     """Passive capture started by the firmware, not by the agent (T1, V-4053): sends nothing, waits for the
-    first PI/PB/TS line (the brew switch started a shot), records from that line to PB_END/TS_END (+2 s)."""
+    first PI/PB/TS/EU_START/EB_ line (the brew switch started a shot), records from that line to
+    PB_END/TS_END/BREW_COMPLETE (+3 s), at most max_run_s (600 s: a full extraction is longer than 180 s)."""
     link = Link()
     buf = b''
     unlimited = float(wait_s) <= 0   # wait_s 0 = wait forever: the switch press may come tomorrow (user 19.12.2026)
@@ -441,7 +443,7 @@ def watch(wait_s, out_path=None, max_run_s=180):
             out.flush()
         tail = (tail + d)[-4096:]
         if any(k in tail for k in WATCH_STOP):
-            end = min(end, time.time() + 2)
+            end = min(end, time.time() + WATCH_STOP_GRACE_S)
     print('WATCH_END')
     return 0
 
