@@ -130,20 +130,18 @@ RFC 5737 placeholders (`192.0.2.x`). After editing files in `pico/`, run `manife
 python3 testit/<name>_smoke.py        # prints OK/FAIL lines and a final RESULT line; exit code 0 = pass
 ```
 
-41 `*_smoke.py` files run the firmware modules on a desktop interpreter with fake clock, pins and sockets. A static count finds about 1,170 `check` calls in them.
-Control behaviour is covered by simulations and by device runs that cannot be repeated without the machine: 37 further scripts in `testit/` and 349 captured device logs.
+49 `*_smoke.py` files run the firmware modules on a desktop interpreter with fake clock, pins and sockets.
+Control behaviour is covered by simulations and by device runs that cannot be repeated without the machine: further scripts in `testit/` and captured device logs.
 A device log is the evidence for a measurement, for example `testit/rate_probe.out` reports the MicroPython build the numbers came from.
 
-Result of running every smoke test once, 60 s timeout each, on macOS with Python 3.15.0 (29 October 2026): **35 of 41 exited 0.** The other six:
+Result of running every smoke test once, 120 s timeout each, on macOS with Python 3.15 (21 December 2026): **46 of 49 exited 0.** The other three:
 
-- `tilaus_invariantit_smoke.py`: 27 of 68 checks fail, because it needs a tool from the private monorepo.
-- `paine_tasaus_smoke.py`: 10 failures. It looks stale, since `preset.py` now has idle pressure equalisation off. Same result on Python 3.13 and 3.10.
-- `wifi_suora_smoke.py`: 1 failure, a check that wants both settings halves in one packet while the firmware sends them as two. Same on 3.13 and 3.10.
-- `esiuutto_smoke.py`: does not finish in 60 s. A rerun with a 600 s limit took 299 s and ended with 168 OK and 3 FAIL lines (statistical pressure and clock-lock checks).
-- `diagnet_keraaja_smoke.py`: two timing checks failed in the sweep and passed on a rerun by itself.
-- `termostaatti_smoke.py`: hit the 60 s limit in the sweep and passed in 20 s by itself.
+- `klamp_smoke.py` (case 11, fast rise) and `kswp_smoke.py` (cases 1 and 10): peaks of 10.16–10.26 bar trip the default pressure ceiling `pcapmax` 10.0 bar (added 17 December 2026). The owner has not yet decided whether to change the control or the test ceiling.
+- `esiuutto_smoke.py`: 1 statistical check fails (case 14, hold peak +0.66 bar on average, 4 of 8 runs over the +0.7 bar limit).
 
-CI (GitHub Actions, `.github/workflows/ci.yml`) runs the 36 smoke tests that are reliable on a shared Linux runner. It skips the four above that do not pass and also `ystall_smoke.py`: that test checks a real sensor thread right after fixed sleeps. It passes on a desktop, 6 of 6 runs, but on the 2-core CI runner its reading count and hand-back checks race the thread.
+`tilaus_invariantit_smoke.py` passes only where the private monorepo tool it needs is present.
+
+CI (GitHub Actions, `.github/workflows/ci.yml`) skips the three failing tests above, `tilaus_invariantit_smoke.py` (no monorepo on the runner) and `ystall_smoke.py`: that test checks a real sensor thread right after fixed sleeps. It passes on a desktop, but on the 2-core CI runner its reading count and hand-back checks race the thread.
 
 Hardware-dependent scripts (`pcap`, `shot_*`, `tray_calib`, `*_probe`, `scale/testit/`) need the machine and a configured `local.env`.
 
