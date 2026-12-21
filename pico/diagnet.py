@@ -403,8 +403,8 @@ def start(network, socket, utime, cfg, ssid, password):
     try:
         import diag_wifi
         ssid, password = diag_wifi.ssid, diag_wifi.password
-    except ImportError:
-        pass
+    except Exception as e:  # ImportError, or MemoryError at boot (flash 21.12.2026): fall back to secrets creds
+        print('DIAG_WIFI_SKIP %r' % (e,))
     if cfg.get('enabled'):
         try:
             d = DiagNet(network, socket, utime, cfg, ssid, password, machine=machine, gc=gc, os_mod=os)
