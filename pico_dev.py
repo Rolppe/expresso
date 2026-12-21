@@ -62,7 +62,8 @@ when done if PICO_CHARGER_CYCLE=1 (CHARGER_CYCLE, off by default; needs Home Ass
 Lock: one run at a time per machine, flock on PICO_DEV_LOCK (default /tmp/pico_dev.lock); a second run
 exits 1 with "PICO_BUSY pid=.. op=.. since=..". SIGTERM/SIGHUP run the charger restore (exit 128+signum).
 Exception: restore installs no signal handler (the app's flasher keeps writing; charger on by hand afterwards).
-The lock is per machine: runs on the Mac and on palvelin do not see each other.
+The lock is per machine (shared by all users there, file mode 0666, V-3700): runs on the Mac and on
+palvelin do not see each other.
 
 Source of truth: pico_dev.py in this repository.
 """
@@ -149,8 +150,22 @@ class ChargerOff:
 
 
 def acquire_lock(op):
-    """One pico_dev.py run at a time (28.9.2026: two captures overlapped). Held until the process dies."""
-    f = open(LOCK_PATH, 'a+')
+    """One pico_dev.py run at a time (28.9.2026: two captures overlapped). Held until the process dies.
+
+    The lock is shared by every user on the machine (mikko and claude, V-3700): the file is created
+    world-writable (0666, umask bypassed by fchmod), and an existing file is opened without O_CREAT,
+    because /tmp is sticky and protected_regular refuses O_CREAT on another user's file."""
+    try:
+        fd = os.open(LOCK_PATH, os.O_RDWR)
+    except FileNotFoundError:
+        fd = os.open(LOCK_PATH, os.O_RDWR | os.O_CREAT, 0o666)
+    except PermissionError:
+        st = os.stat(LOCK_PATH)
+        sys.exit('PICO_LOCK_PERM %s: omistaja uid=%d tila=%o; aja kerran omistajana: chmod 666 %s'
+                 % (LOCK_PATH, st.st_uid, st.st_mode & 0o777, LOCK_PATH))
+    if os.fstat(fd).st_uid == os.geteuid():
+        os.fchmod(fd, 0o666)  # also repairs an old 0600 lock left by an earlier version
+    f = os.fdopen(fd, 'r+')
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
