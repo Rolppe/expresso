@@ -506,6 +506,11 @@ async def local_program(brew_data):
         else:
             if prev_mode == 'STEAM':
                 brew_data.record_steam_completed(utime.ticks_ms())
+            # No program runs here: a mode left behind (STEAM, fast_heatup, DEV_SAFE, a run that
+            # did not reset it) would keep get_target_temperature off the standby target, and
+            # update_temperature_mode returns at once outside IDLE_MODES, so it never came back (V-4058).
+            if not brew_data.is_idle():
+                brew_data.set_mode('IDLE')
             brew_data.update_temperature_mode(utime.ticks_ms())
 
 

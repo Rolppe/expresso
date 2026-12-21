@@ -257,6 +257,26 @@ check('main.py: brew and tshot branches note activity on return, hot water via h
       'await hot_water_run(' in loop and
       "brew_data.note_activity(utime.ticks_ms(), 'switch')" in hw)
 
+# V-4058: a mode left behind (fast_heatup, STEAM) kept the brew target in standby; the main loop's
+# no-program branch now resets it to IDLE, after which stby:on gives the standby target.
+try:
+    for left in ('fast_heatup', 'STEAM', 'DEV_SAFE'):
+        bd = make(); bd.mode = left
+        capture(commands.handle_command, bd, 'stby:on')
+        stuck = bd.get_target_temperature()
+        if not bd.is_idle():
+            capture(bd.set_mode, 'IDLE')
+        check('V-4058 %s + stby:on: after loop reset target 90' % left,
+              bd.standby and bd.is_idle() and bd.get_target_temperature() == 90,
+              'before reset %s, after %s mode=%s standby=%s' % (stuck, bd.get_target_temperature(), bd.mode, bd.standby))
+except Exception as e:
+    check('V-4058 raised', False, repr(e))
+steam_else = loop[loop.index('STEAM MODE - LOCAL PROGRAM'):]
+steam_else = steam_else[steam_else.index('else:'):]
+check('main.py: no-program branch resets a non-idle mode before update_temperature_mode',
+      0 < steam_else.index("brew_data.set_mode('IDLE')") < steam_else.index('update_temperature_mode(')
+      and 'if not brew_data.is_idle():' in steam_else)
+
 # classes.py wiring: update_standby does not import utime locally (EXPRESSO-STANDBY-IMPORT-UTIME)
 csrc = open(os.path.join(FW, 'classes.py')).read()
 upd_fn = csrc[csrc.index('def update_standby('):]
