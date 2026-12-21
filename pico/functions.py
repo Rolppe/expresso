@@ -212,6 +212,7 @@ EU_HOLD_TOL_BAR = 0.1        # pito alkaa, kun ramppi on tavoitteessa ja p5 on t
 EU_HOLD_WAIT_MS = 2000       # ylityksesta pito alkaa viimeistaan nain kauan asetusarvon tavoitteeseen paasysta: laitteella
                              # ylitys 0,6-1,2 bar purkautui kaistalle 0,4-0,8 s:ssa (ao-as), tau_obs 14 s:lla ~2 s
 EU_INT_BAND_BAR = 0.3        # ennen pitoa integraali kertyy vain, kun |virhe| < tama
+EU_INT_DT_MAX = 0.035       # integraali ei paivity, kun jakson dt ylittaa taman (GC-tauon jakso; 21.12.2026)
 EU_OVER_MS = 1000            # yliampuma = huippu nousussa ja pidon ensimmaisen sekunnin; sen jalkeen on
                              # pidon heittelya (hold_sd). Sama ikkuna kuin esiuutto_analyysi.py
 # Vuoronvaraus (EXPRESSO-ESIUUTTO-VUORONVARAUS): laitteella (ah-am 26.9.2026) silmukka pysahtyi 13-28 ms 0,4-1,2 s
@@ -1082,7 +1083,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     # c-ajossa (1,1 bar vajetta 0,5 s) ja se purkautui yliampumana 3,6 bariin. Rampin paatyttya
                     # kaista ei rajaa: liian pienella ff:lla P-termi jatti paineen ~0,8 bar tavoitteen alle,
                     # integraali ei kertynyt, pito ei alkanut eika ajo paattynyt (esiuutto_smoke 26.9.2026)
-                    if (hold_t is not None or sp >= target or abs(e) < EU_INT_BAND_BAR) and \
+                    if dt <= EU_INT_DT_MAX and (hold_t is not None or sp >= target or abs(e) < EU_INT_BAND_BAR) and \
                             (-1.0 < u < 1.0 or (u >= 1.0 and e < 0) or (u <= -1.0 and e > 0)):
                         integ = integ + e * dt * ki_x
                         # Hidas osa (ff + integraali) on pidon tarve eika voi olla negatiivinen: -1...1-delta-sigman kanssa
