@@ -21,15 +21,21 @@ import kuri_smoke as K   # noqa: E402
 E, F, U, GC = K.E, K.F, K.U, K.GC
 
 
-def run_steps(bd, steps, seed=1, stop_at=None, devsafe_at=None, stall_hz=5.0, gc=True, ceil=True):
+def run_steps(bd, steps, seed=1, stop_at=None, devsafe_at=None, stall_hz=5.0, gc=True, ceil=True, pcap=None):
     # ceil=False: kattosaato pois testeista, jotka mittaavat ajastusta tai taajuuden vaihtoa (malli nostaa
     # raakahuipun 25-40/s:lla yli KSWP_CEIL_BAR:n, jolloin katto poistaa iskuja; katto testataan 9 ja 10)
-    oc = F.KSWP_CEIL_BAR
-    if not ceil: F.KSWP_CEIL_BAR = 99.0
+    # pcap: pcapmax-katto ajon ajaksi (oletus 10,0, 6d324e1); ceil=False-ajot nostavat sen 11,0:aan, koska
+    # ne mittaavat ajastusta, eivat ylipainesuojaa (kayttaja 21.12.2026: testit pcapmaxin mukaisiksi)
+    oc, op = F.KSWP_CEIL_BAR, F.PCAP_OVER_BAR
+    if not ceil:
+        F.KSWP_CEIL_BAR = 99.0
+        if pcap is None: pcap = F.PCAP_OVER_MAX_BAR
+    if pcap is not None: F.set_pcap_cap(pcap)
     try:
         return _run_steps(bd, steps, seed, stop_at, devsafe_at, stall_hz, gc)
     finally:
         F.KSWP_CEIL_BAR = oc
+        F.set_pcap_cap(op)
 
 
 def _run_steps(bd, steps, seed, stop_at, devsafe_at, stall_hz, gc):
@@ -237,14 +243,18 @@ def main():
     # 10. Iskupiikki (MATRIISI.md M1a: 50/s @ 9 bar, raw 11,04 kun jakson keskiarvo oli katon alla): malli sovitettu
     # laitteeseen (c1x=1, delta 0,25, delta_f 1,6 bar, tau_f 15 ms) nostaa raakahuipun yli 11 barin ennen kuin keskiarvo ylittaa katon. Keskiarvokatolla
     # ylipainesuoja katkaisee; raakahuippukatolla ajo paattyy kswp_done.
-    def spike_run():
+    # pcapmax-oletus 10,0 (6d324e1) katkaisee raakahuipun 10,26 ennen raakahuippukattoa; katto testataan pcapmax:11:lla.
+    def spike_run(pcap=None):
         bd = K.Bd(rate=0, delta=0.25, tau=3.0, delta_f=1.6, tau_f=0.015)
         bd.temperature_sensor, bd.eu_c1x = E.C1Exec(), 1   # laitteen M1a-ajo: c1x=1 (MATRIISI.md M1a mallisovitus)
-        return run_steps(bd, [(50, 6000)], stall_hz=0.0, gc=False)[0]
+        return run_steps(bd, [(50, 6000)], stall_hz=0.0, gc=False, pcap=pcap)[0]
     txt = spike_run()
+    check('10 iskupiikki 50/s, pcapmax 10,0: reason=overpressure', 'KURI_END reason=overpressure' in txt,
+          E.field(txt, 'KURI_END', 'reason'))
+    txt = spike_run(F.PCAP_OVER_MAX_BAR)
     raw = float(E.field(txt, 'KURI_END', 'raw_max') or 99)
     ceil = int(E.field(txt, 'KURI_END', 'ceil') or 0)
-    check('10 iskupiikki 50/s: reason=kswp_done, raw_max < 11, ceil > 0', 'KURI_END reason=kswp_done' in txt and raw < 11.0 and ceil > 0,
+    check('10 iskupiikki 50/s, pcapmax 11: reason=kswp_done, raw_max < 11, ceil > 0', 'KURI_END reason=kswp_done' in txt and raw < 11.0 and ceil > 0,
           (E.field(txt, 'KURI_END', 'reason'), raw, ceil))
 
     print('RESULT: %d failed' % len(fails))

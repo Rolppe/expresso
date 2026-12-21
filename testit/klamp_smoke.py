@@ -293,8 +293,12 @@ def main():
     # 11. Nopea nousu (klamp-20261125-b: 9 bar 949 ms:ssa, ~15 bar/s): pumpun viive ja 100 ms
     #     keskiarvo -> katon kohdalla aloitettu saato ylitti PCAP_OVER_BAR:n. Ennakoiva katto (a3f2f48)
     #     ottaa saatimen kayttoon ennen 9 baria; raaka paine ei saa ylittaa 11 baria kahdesti.
-    for name, p_full, tau in (('16/0.45', 16.0, 0.45), ('20/0.5', 20.0, 0.5)):
-        r = run_fast(p_full, tau)
+    #     pcapmax-oletus 10,0 (6d324e1, kayttaja 21.12.2026: testit katon mukaisiksi, firmware ennallaan):
+    #     20/0.5:n raakahuippu ylittaa 10,0:n kahdesti -> overpressure. Saadin testataan pcapmax:11:lla.
+    r = run_fast(20.0, 0.5)
+    check('11 nopea nousu 20/0.5, pcapmax 10,0: reason=overpressure', field(r['end'], 'reason') == 'overpressure', r['end'])
+    for name, p_full, tau, cap in (('16/0.45', 16.0, 0.45, None), ('20/0.5 pcapmax 11', 20.0, 0.5, 11.0)):
+        r = run_fast(p_full, tau, pcap=cap)
         end = r['end']
         check('11 nopea nousu %s: ei overpressure' % name, bool(end) and field(end, 'reason') != 'overpressure', end)
         check('11 nopea nousu %s: KLAMP_RISE reason=clamp ennen 9 baria' % name,
@@ -360,13 +364,18 @@ class SimAsyncio:
         SimClock.t += ms
 
 
-def run_fast(p_full, tau, seconds=12):
+def run_fast(p_full, tau, seconds=12, pcap=None):
     SimClock.t = 0
     plant = FastPlant(p_full, tau)
     bd = FastBrewData(plant)
     buf = io.StringIO()
-    with redirect_stdout(buf):
-        asyncio.run(F.throttle_warmup_run(bd, SimUtime(), SimAsyncio(), Ratio(), seconds))
+    oc = F.PCAP_OVER_BAR
+    if pcap is not None: F.set_pcap_cap(pcap)
+    try:
+        with redirect_stdout(buf):
+            asyncio.run(F.throttle_warmup_run(bd, SimUtime(), SimAsyncio(), Ratio(), seconds))
+    finally:
+        F.set_pcap_cap(oc)
     lines = buf.getvalue().splitlines()
     end = [l for l in lines if l.startswith('KLAMP_END')]
     rise = [l for l in lines if l.startswith('KLAMP_RISE')]

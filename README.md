@@ -134,14 +134,15 @@ python3 testit/<name>_smoke.py        # prints OK/FAIL lines and a final RESULT 
 Control behaviour is covered by simulations and by device runs that cannot be repeated without the machine: further scripts in `testit/` and captured device logs.
 A device log is the evidence for a measurement, for example `testit/rate_probe.out` reports the MicroPython build the numbers came from.
 
-Result of running every smoke test once, 120 s timeout each, on macOS with Python 3.15 (21 December 2026): **46 of 49 exited 0.** The other three:
+Result of running every smoke test once, 120 s timeout each, on macOS with Python 3.15 (21 December 2026): **48 of 49 exited 0.** The other one:
 
-- `klamp_smoke.py` (case 11, fast rise) and `kswp_smoke.py` (cases 1 and 10): peaks of 10.16–10.26 bar trip the default pressure ceiling `pcapmax` 10.0 bar (added 17 December 2026). The owner has not yet decided whether to change the control or the test ceiling.
 - `esiuutto_smoke.py`: 1 statistical check fails (case 14, hold peak +0.66 bar on average, 4 of 8 runs over the +0.7 bar limit).
+
+`klamp_smoke.py` (case 11) and `kswp_smoke.py` (case 10) expect the default pressure ceiling `pcapmax` 10.0 bar to stop a fast rise or a stroke spike (`reason=overpressure`); the controller checks run again with `pcapmax` 11.0. Timing cases (`kswp_smoke.py` case 1) run with 11.0.
 
 `tilaus_invariantit_smoke.py` passes only where the private monorepo tool it needs is present.
 
-CI (GitHub Actions, `.github/workflows/ci.yml`) skips the three failing tests above, `tilaus_invariantit_smoke.py` (no monorepo on the runner) and `ystall_smoke.py`: that test checks a real sensor thread right after fixed sleeps. It passes on a desktop, but on the 2-core CI runner its reading count and hand-back checks race the thread.
+CI (GitHub Actions, `.github/workflows/ci.yml`) skips `esiuutto_smoke.py`, `tilaus_invariantit_smoke.py` (no monorepo on the runner) and `ystall_smoke.py`: that test checks a real sensor thread right after fixed sleeps. It passes on a desktop, but on the 2-core CI runner its reading count and hand-back checks race the thread.
 
 Hardware-dependent scripts (`pcap`, `shot_*`, `tray_calib`, `*_probe`, `scale/testit/`) need the machine and a configured `local.env`.
 
