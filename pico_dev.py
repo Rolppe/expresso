@@ -336,8 +336,11 @@ class Link:
             sys.exit('relays did not read back 0 — aborted before any operation')
 
     def exec(self, code, seconds=30):
-        # Feed the watchdog at the start of every chunk of work
-        code = "try:\n import devsafe; devsafe.feed()\nexcept Exception:\n pass\n" + code
+        # Feed the watchdog at the start of every chunk of work. start_watchdog() first: the soft reboot in
+        # enter_devsafe() re-imports devsafe with _wdt = None, so feed() alone is a no-op while the hardware WDT
+        # started by main.py keeps running and resets the Pico 8 s later, mid-copy (flash broke at classes.py
+        # three times 21.12.2026). WDT(timeout=) on a running WDT only reloads it.
+        code = "try:\n import devsafe; devsafe.start_watchdog().feed()\nexcept Exception:\n pass\n" + code
         self.send(code.encode() + b'\x04')
         r = self.until(b'\x04>', seconds)
         body = r[r.index(b'OK') + 2:-2]
