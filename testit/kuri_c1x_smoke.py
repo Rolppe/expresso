@@ -150,9 +150,10 @@ def main():
     bd = c1x_bd(25)
     txt, _ = K.run(bd, 6.0, seed=3, devsafe_at=3.0)
     check('c1x devsafe: reason ja purku', 'KURI_END reason=devsafe' in txt and bd.pump.v == 0 and E.C1X[0] is None)
-    bd = c1x_bd(25, delta=2.0, tau=3.0)
+    bd = c1x_bd(25, delta=0.4, tau=3.0)
     txt, _ = K.run(bd, 8.0, seed=3)
-    check('c1x ylipaine: reason=overpressure ja purku', 'KURI_END reason=overpressure' in txt and bd.pump.v == 0 and
+    check('c1x raja: iskuja valiin, reason=switch', 'KURI_END reason=switch' in txt and
+          int(K.E.field(txt, 'KURI_END', 'ceil')) > 0 and float(K.E.field(txt, 'KURI_END', 'raw_max')) <= 12.0 and bd.pump.v == 0 and
           E.C1X[0] is None and bd.temperature_sensor.cx_ok[0] == 0)
     bd = c1x_bd(25, weight=730.0)
     txt, _ = K.run(bd, 1.0, seed=3)

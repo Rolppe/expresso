@@ -149,7 +149,7 @@ def main():
     pg = [round((b - a) / CYC) for a, b in zip(pre, pre[1:])]
     check('5 ennen lukitusta taysi sykli (valit 1 jakso)', lock_ms > 0 and bool(pg) and set(pg) == {1},
           (lock_ms, sorted(set(pg))))
-    check('5 purku ennen pumppua ja KURI_START', 0 <= txt.find('MAINSCAL_VENT') < txt.find('KURI_START'), '')
+    check('5 ei purkusyklia saadossa', 'KURI_START' in txt and 'MAINSCAL_VENT' not in txt, '')
     check('5 releet pois ja IDLE lopussa', bd.pump.v == 0 and bd.solenoid.v == 0 and bd.mode == 'IDLE',
           (bd.pump.v, bd.solenoid.v, bd.mode))
     n_fw = int(E.field(txt, 'KURI_END', 'n') or -1)
@@ -166,10 +166,13 @@ def main():
     check('5 jmax: yld mitattu (>0) ja ms-kentta yha jasentyy', m_end is not None and int(m_end.group(4)) > 0
           and E.field(txt, 'KURI_END', 'ms') is not None, end_line[-60:])
 
-    # 6. Raaka ylipaine: pumppu pois, reason=overpressure
-    bd = Bd(rate=25, delta=2.0, tau=3.0)     # tasapaino 25 x 2 x 3 = 150 bar -> ylittaa 11 bar
+    # 6. Raja jattaa iskut valiin, vain kayttaja lopettaa (kayttaja 29.12.2026); myos loukkuun jaaneella paineella
+    bd = Bd(rate=25, delta=0.4, tau=3.0)     # tasapaino 25 x 0,4 x 3 = 30 bar -> ylittaa 11 bar
     txt, _ = run(bd, 8.0, seed=3)
-    check('6 reason=overpressure', 'KURI_END reason=overpressure' in txt, E.field(txt, 'KURI_END', 'raw_max'))
+    check('6 reason=switch, iskuja valiin', 'KURI_END reason=switch' in txt and int(E.field(txt, 'KURI_END', 'ceil')) > 0,
+          (E.field(txt, 'KURI_END', 'reason'), E.field(txt, 'KURI_END', 'ceil')))
+    raw6 = float(E.field(txt, 'KURI_END', 'raw_max'))
+    check('6 huippu enintaan 12 bar', raw6 <= 12.0, raw6)
     check('6 releet pois', bd.pump.v == 0 and bd.solenoid.v == 0)
 
     # 7. Kaukalo tayna: pumppu ei kaynnisty

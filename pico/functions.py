@@ -3610,8 +3610,10 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     jalkeen tehdaan yksi raskas tyo: kellon ikkunan sulku, hallittu keruu tai yksi asyncio-vuoro (ja tulostus); kukin
     mahtuu ~10 ms toleranssiin. err = paatokset yli KURI_ERR_US myohassa (voivat vaihtaa iskun).
 
-    Alussa ja lopussa purkusykli (_mcal_vent, TILAUS-H): loukkuun jaanyt paine esti kuri4:n jalkeisen kaynnistyksen.
-    Rajat: kaukalovahti (wmax), raaka paine PCAP_OVER_BAR ja dev_safe; releen vartio toimii kuten aina. Lammitin pois.
+    Nappipolku (steps=None, kayttaja 29.12.2026): vain kayttaja lopettaa saadon. Raakahuippu PCAP_OVER_BAR:ssa jattaa iskun
+    valiin eika lopeta ajoa, joten loukkuun jaanyt paine ei esta kaynnistysta eika purkusyklia (_mcal_vent) tarvita.
+    kswp: purkusykli alussa ja lopussa (TILAUS-H), iskut valiin KSWP_CEIL_BAR:ssa, lopetus PCAP_OVER_BAR:ssa.
+    Molemmat: kaukalovahti (wmax), dev_safe ja releen vartio lopettavat ajon. Lammitin pois.
 
     steps (kswp:<s>:<n1>,<n2>,..., pumppukayran matriisi): lista (rate, ms). Silloin ajo ei tarvitse nappia: switch_on on
     tosi kunnes kswp:stop. Askelajastin alkaa kellon lukituksesta (ennen sita taysi sykli), taajuus vaihtuu askeleen rajalla
@@ -3633,7 +3635,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     T0_us = 0.0                  # V-3601: kellon jakso lukitushetkella; KURI_RLAG T0_us= (ajautuma = T_us - T0_us)
     e1_us, Tavg_dt, Tavg_n = None, 0, 0   # V-3601: viimeisin laskettu reuna, reunojen vali ja jaksot (KURI_RLAG Tavg_us=)
     unlocks = 0                  # lukituksen purut (2.5*sd >= EU_PHASE_LOSS_US)
-    ceil_n = 0                   # kswp: kattosaadon ohittamat iskut (KSWP_CEIL_BAR); KURI_END ceil=
+    ceil_bar = PCAP_OVER_BAR if steps is None else KSWP_CEIL_BAR
+    ceil_n = 0                   # kattosaadon ohittamat iskut (ceil_bar); KURI_END ceil=
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
@@ -3718,7 +3721,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
 
         try:
             RELAY_PUMP.value(0)
-            _cycles, vent_bar = await _mcal_vent(brew_data, utime, asyncio, sensor, gain, offset)
+            vent_bar = 0.0               # 0.00 = ei purkusyklia (nappipolku)
+            if steps is not None:
+                _cycles, vent_bar = await _mcal_vent(brew_data, utime, asyncio, sensor, gain, offset)
             if getattr(brew_data, 'eu_c1x', 0) == 1:
                 c1t = await _c1x_start(brew_data, utime, asyncio, RELAY_PUMP, sensor)
             c1x = c1t is not None
@@ -3826,10 +3831,10 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         ks[1] += 1
                     else:
                         ia.pump_next = True
-                    # Kattosaato (MATRIISI.md M3b2): kswp:ssa ei iskua jakson raakahuipun ollessa katossa; kuvion indeksi
+                    # Kattosaato (MATRIISI.md M3b2): ei iskua jakson raakahuipun ollessa katossa (ceil_bar); kuvion indeksi
                     # etenee silti, joten taajuus palaa ennalleen paineen laskettua. Raakahuippu eika keskiarvo (MATRIISI.md
-                    # M1a: 50/s:lla keskiarvo jai katon alle, kun iskupiikki oli jo 11 bar). Nappipolku (steps=None) ennallaan.
-                    if steps is not None and ia.pump_next and p_hi >= KSWP_CEIL_BAR:
+                    # M1a: 50/s:lla keskiarvo jai katon alle, kun iskupiikki oli jo 11 bar).
+                    if ia.pump_next and p_hi >= ceil_bar:
                         ia.pump_next = False
                         ceil_n += 1
                     # Kirjanpito, tauon alku (10 ms EU_OFF_US-kohdassa) ja seuraava kohta: Iskuajastin.book
@@ -3862,7 +3867,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     tq, raw = ia.sample(now, sensor)
                     bar = gain * (raw * PCAP_RAW_A + PCAP_RAW_B) + offset
                     if bar > raw_max: raw_max = bar
-                    if pov.hit(bar):
+                    if steps is not None and pov.hit(bar):
                         reason = 'overpressure'; break
                     cyc_s += bar; cyc_n += 1
                     if bar > cyc_hi: cyc_hi = bar
@@ -3905,11 +3910,11 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                 ia.relay = False
                 strokes = ia.strokes
             pump_ratio_calculator.set_pump_off()
-            # Purku lopuksi (kayttaja 28.9.2026: loukkuun jaanyt paine esti seuraavan saadon)
-            try:
-                await _mcal_vent(brew_data, utime, asyncio, sensor, gain, offset)
-            except Exception:
-                pass
+            if steps is not None:
+                try:
+                    await _mcal_vent(brew_data, utime, asyncio, sensor, gain, offset)
+                except Exception:
+                    pass
             RELAY_SOLENOID.value(0)
     if clock is not None and learned:
         brew_data.mains_T_us = clock.T
@@ -3944,7 +3949,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         for i, x in enumerate(xs):
             print(',%d' % x if i else '%d' % x, end='')
     print()
-    # Raja laukesi napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
+    # Vartio lopetti ajon napin ollessa yha paalla: odota vapautusta, ettei uuttopolku kaynnisty heti peraan.
     while steps is None and switch_on():
         await asyncio.sleep_ms(50)
     brew_data.set_mode('IDLE')
