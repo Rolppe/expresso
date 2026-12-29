@@ -3558,7 +3558,14 @@ RL_SD_US = 1000
 RL_WIN0_US = 5000
 RL_WIN1_US = 60000
 RL_RISE_BAR = 0.15
-RL_MAX = 400                 # tallennettuja viiveita enintaan (KURI_RLAG-rivi lopussa)
+RL_MAX = 400                 # viiveita enintaan / lista (KURI_RLAG-rivi lopussa); taynna vanhin putoaa, ajon loppu jaa talteen
+
+
+def _rl_add(z, zp, v, bar):
+    """Viive v (us) ja iskun paine (0,1 bar) rengaslokiin: taynna vanhin putoaa (V-3601: ajon loppu = tasainen paine)."""
+    if len(z) >= RL_MAX:
+        z.pop(0); zp.pop(0)
+    z.append(v); zp.append(int(bar * 10 + 0.5))
 
 
 def _rl_stat(z):
@@ -3640,7 +3647,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
-    iq_z, iq_g, iq_n = [], [], []   # V-3601: IQ-ikkunan z (us), portti g ja iskujen maara (z + zg) sulkuhetkella -> KURI_RLAG iqz/iqg/iqn
+    rl_n = 0                     # kirjattuja iskuja koko ajossa (KURI_RLAG logn=); z + zg = niista viimeiset
+    iq_z, iq_g, iq_n = [], [], []   # V-3601: IQ-ikkunan z (us), portti g ja rl_n sulkuhetkella -> KURI_RLAG iqz/iqg/iqn
     rl_cal, rl_zp, rl_zgp = 0, [], []      # V-3601: kalibrointiportin ohitukset; iskun paine (0,1 bar) z/zg-jarjestyksessa
     mf0 = -1                     # K7d: vapaa keko (kt) ennen ajoa; loppuarvo KURI_RLAG-riville (mem_free 7 ms, ei silmukassa)
     clock = None
@@ -3693,7 +3701,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     windows += 1
                     if res[3] == 0: learned += 1
                     if len(iq_z) < RL_MAX:
-                        iq_z.append(int(res[0])); iq_g.append(res[3]); iq_n.append(len(rl_z) + len(rl_zg))
+                        iq_z.append(int(res[0])); iq_g.append(res[3]); iq_n.append(rl_n)
             elif gc_ok and gc_due:
                 gc_due = False
                 ta = utime.ticks_us()
@@ -3816,7 +3824,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     # kuvion iskusta (K7 vaihe 2); viiveloki vain kellon ollessa lukittu (sd < RL_SD_US).
                     if rl_t is None and phase_ok and ia.start:
                         rl_t, rl_e, rl_b, rl_g = t, clock.edge(t), 99.0, ia.was_on
-                        rl_log = sd_t < RL_SD_US and len(rl_z) + len(rl_zg) < RL_MAX
+                        rl_log = sd_t < RL_SD_US
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
                     if steps:
                         r = _kuri_steps(steps, ks, start, phase_ok, utime)
@@ -3886,8 +3894,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                                 rl_b = bar
                             elif bar > rl_b + RL_RISE_BAR:
                                 if rl_log:
-                                    (rl_zg if rl_g else rl_z).append(utime.ticks_diff(tq, rl_e))
-                                    (rl_zgp if rl_g else rl_zp).append(int(bar * 10 + 0.5))
+                                    rl_n += 1
+                                    _rl_add(rl_zg if rl_g else rl_z, rl_zgp if rl_g else rl_zp, utime.ticks_diff(tq, rl_e), bar)
                                 g = clock.isku(rl_t, tq, bar, rl_g)[1]
                                 if g == 0: rl_lrn += 1
                                 elif g == 3: rl_cal += 1
@@ -3939,9 +3947,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     # V-3601: Tavg_us = saman ajon keskijakso: lukitus- ja viimeisen lasketun reunan vali / jaksojen maara. Kellon vaihe
     # korjautuu mittauksista, joten keskiarvo on riippumaton vertailu T_us:lle (EB_END2 oli eri ajosta). 0 = lukitus alle 1 s.
     Tavg_us = Tavg_dt / Tavg_n if Tavg_n else 0.0
-    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d isku_cal=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d z=' % (
+    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d isku_cal=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d logn=%d z=' % (
         rlm, rls, rln, gm, gs, gn, rl_miss, rl_lrn, rl_pg, rl_cal, mf0, mf1, clock.T if clock is not None else 0.0, T0_us,
-        Tavg_us, Tavg_n, clock.traja if clock is not None else 0), end='')
+        Tavg_us, Tavg_n, clock.traja if clock is not None else 0, rl_n), end='')
     for i, x in enumerate(rl_z):
         print(',%d' % x if i else '%d' % x, end='')
     print(' zg=', end='')

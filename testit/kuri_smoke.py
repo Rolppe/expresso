@@ -259,12 +259,26 @@ def main():
     t0, tavg, tn = (float(E.field(txt, 'KURI_RLAG', k) or 0) for k in ('T0_us', 'Tavg_us', 'Tavg_n'))
     check('11 Tavg_us = todellinen jakso, vaikka T0 on alarajalla', t0 < 19960 and tn > 2000 and abs(tavg - CYC) < 2.0,
           (t0, tavg, tn, CYC))
-    # 12: KURI_RLAG iqz/iqg/iqn: yksi arvo jokaista IQ-ikkunaa kohden, iskumaara ei vahene eika ylita z + zg -maaraa
+    # 12: KURI_RLAG iqz/iqg/iqn: yksi arvo jokaista IQ-ikkunaa kohden, iskumaara ei vahene eika ylita kirjattuja (logn)
     iqz, iqg, iqn, z, zg = ([int(x) for x in (E.field(txt, 'KURI_RLAG', k) or '').split(',') if x]
                             for k in ('iqz', 'iqg', 'iqn', 'z', 'zg'))
+    logn = int(E.field(txt, 'KURI_RLAG', 'logn') or 0)
     check('12 iqz/iqg/iqn tulostuvat ikkunoittain', len(iqz) > 50 and len(iqz) == len(iqg) == len(iqn)
-          and iqn == sorted(iqn) and 0 < iqn[-1] <= len(z) + len(zg),
+          and iqn == sorted(iqn) and 0 < iqn[-1] <= logn,
           (len(iqz), len(iqg), len(iqn), iqn[-1:], len(z), len(zg), iqz[:5], iqg[:5]))
+    # 13: viiveloki on rengas (V-3601): sama ajo ilman kattoa -> talteen jaivat uusimmat RL_MAX iskua ja niiden paineet
+    logs, om = [], F.RL_MAX
+    try:
+        for F.RL_MAX in (om, 100000):
+            txt, t_call = run(Bd(rate=25, phi_us=7300.0), 60.0, seed=2)
+            logs.append([[int(x) for x in (E.field(txt, 'KURI_RLAG', k) or '').split(',') if x]
+                         for k in ('z', 'zp', 'zg', 'zgp', 'logn')])
+    finally:
+        F.RL_MAX = om
+    r, a = logs
+    check('13 viiveloki pitaa ajon viimeiset iskut', max(len(a[0]), len(a[2])) > om and r[4] == a[4]
+          and a[4][0] == len(a[0]) + len(a[2]) and all(x == y[-om:] for x, y in zip(r[:4], a[:4])),
+          (om, [len(x) for x in r], [len(x) for x in a], r[4], a[4]))
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
 
