@@ -6,6 +6,7 @@ Simulaatio: ei todista pulssien vesimäärää eikä lämpötilaa laitteella.
     python3 testit/descale_smoke.py       RESULT: <n> failed
 """
 
+import ast
 import asyncio
 import os
 import sys
@@ -114,6 +115,28 @@ def after_pulses(n, action):
         else:
             confirming(r)
     return user
+
+
+def branch_taken(src, call, acid, switch):
+    """Evaluates the real if/elif conditions of main.py that lead to the call `call`: would it run?"""
+    chains = []
+
+    def walk(node, conds):
+        if isinstance(node, ast.If):
+            for n in node.body: walk(n, conds + [(node.test, True)])
+            for n in node.orelse: walk(n, conds + [(node.test, False)])
+            return
+        if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == call:
+            chains.append(conds)
+        for n in ast.iter_child_nodes(node): walk(n, conds)
+
+    walk(ast.parse(src), [])
+    on, off = types.SimpleNamespace(value=lambda: 1), types.SimpleNamespace(value=lambda: 0)
+    env = {'brew_data': types.SimpleNamespace(acid_left=acid, throttle_set=0), 'getattr': getattr,
+           'SWITCH_BREW': on if switch else off, 'SWITCH_WATER': off, 'SWITCH_STEAM': off,
+           'test_shot_seconds': None if switch else 5, 'kswp_req': None if switch else (3, [1])}
+    return [all(bool(eval(compile(ast.Expression(t), 'main.py', 'eval'), env)) == want for t, want in c)
+            for c in chains]
 
 
 def main():
@@ -230,6 +253,16 @@ def main():
     order = [src.find(s) for s in ('brew_data.acid_left = load_acid_left()', "print('ACID_LEFT",
                                    'await run_backflush(', 'await fast_heatup(', 'if brew_data.acid_left:\n            LED')]
     check('H3 main.py: varoitus ennen lammitysta, LED silmukassa', -1 not in order and order == sorted(order), order)
+
+    # J. acid in the boiler: neither the backflush at boot nor any shot starts
+    check('J1 pesu: vain ilman happoa', branch_taken(src, 'run_backflush', False, True) == [True]
+          and branch_taken(src, 'run_backflush', True, True) == [False])
+    check('J2 uuttokytkin: vain ilman happoa', branch_taken(src, 'run_shot', False, True) == [True, False]
+          and branch_taken(src, 'run_shot', True, True) == [False, False])
+    check('J3 tshot: vain ilman happoa', branch_taken(src, 'run_shot', False, False) == [False, True]
+          and branch_taken(src, 'run_shot', True, False) == [False, False])
+    check('J4 kswp: vain ilman happoa', branch_taken(src, 'throttle_set_run', False, False) == [False, True]
+          and branch_taken(src, 'throttle_set_run', True, False) == [False, False])
 
     # F. commands
     bd = Rig(path, confirming).bd

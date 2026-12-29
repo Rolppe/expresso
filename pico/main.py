@@ -256,8 +256,8 @@ async def local_program(brew_data):
     # BACKFLUSH -  LOCAL PROGRAM
     # ============================================================================
 
-    # If brew Switch is on at boot start backflush cleaning program
-    if SWITCH_BREW.value():
+    # If brew Switch is on at boot start backflush cleaning program (not with descaling acid in the boiler)
+    if SWITCH_BREW.value() and not brew_data.acid_left:
         await run_backflush(brew_data, thermostat)
         
         
@@ -292,6 +292,8 @@ async def local_program(brew_data):
         if _sw_brew != _sw_brew_prev:
             _sw_brew_prev = _sw_brew
             print('SW_BREW', _sw_brew)
+            if _sw_brew and brew_data.acid_left:
+                print('BREW_BLOCKED acid_left: run descale:rinse')
 
         # Get brew settings from brew_data object
         if brew_data.get_setting_changed():
@@ -324,7 +326,8 @@ async def local_program(brew_data):
         # RUN THERMOSTAT
         thermostat.run()
 
-        # Descaling acid left in the boiler: the brew LED blinks until the rinses are complete
+        # Descaling acid left in the boiler: the brew LED blinks and no shot starts (brew switch, tshot, kswp)
+        # until the rinses are complete
         if brew_data.acid_left:
             LED_SWITCH_BREW.value((_now // 1000) % 2)
         
@@ -425,7 +428,7 @@ async def local_program(brew_data):
         # ============================================================================
         
         # If brew switch is on start brewing (code path shared with the remote test shot)
-        if SWITCH_BREW.value():
+        if SWITCH_BREW.value() and not brew_data.acid_left:
             if getattr(brew_data, 'throttle_set', 0):
                 # Kuristimen saatotila (kuri:1, TILAUS-M): pumppu joka toisella jaksolla ilman paineensaatoa.
                 # Testikomento kuten muut: dev_run sammuttaa lammittimen (EXPRESSO-TURVA-DEVRUN 5.10.2026).
@@ -443,7 +446,9 @@ async def local_program(brew_data):
         # ============================================================================
         
         test_shot_seconds = brew_data.take_test_shot_request()
-        if test_shot_seconds and not (SWITCH_BREW.value() or SWITCH_WATER.value() or SWITCH_STEAM.value()):
+        if test_shot_seconds and brew_data.acid_left:
+            print('TS_END loops=0 max_loop_ms=0 reason=acid')
+        elif test_shot_seconds and not (SWITCH_BREW.value() or SWITCH_WATER.value() or SWITCH_STEAM.value()):
             test_shot_end = utime.ticks_add(utime.ticks_ms(), int(test_shot_seconds * 1000))
             
             def test_shot_running():
@@ -484,7 +489,9 @@ async def local_program(brew_data):
         # ============================================================================
 
         kswp_req = brew_data.take_kswp_request()
-        if kswp_req and (SWITCH_BREW.value() or SWITCH_WATER.value() or SWITCH_STEAM.value()):
+        if kswp_req and brew_data.acid_left:
+            print('KSWP_REJ acid')
+        elif kswp_req and (SWITCH_BREW.value() or SWITCH_WATER.value() or SWITCH_STEAM.value()):
             print('KSWP_REJ switch')    # V-3815: a machine switch drops the queued sweep; say so
         elif kswp_req:
             print('KSWP_START s=%g n=%s' % (kswp_req[0], ','.join(str(r) for r in kswp_req[1])))
