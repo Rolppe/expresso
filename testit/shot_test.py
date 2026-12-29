@@ -78,8 +78,8 @@ class Temp:
     def c1_log(self): return 'c1_n=-1'
 
 def make_brew_data():
-    bd = BrewData.__new__(BrewData)
-    bd.pressure_sensor = Sensor(); bd.temperature_sensor = Temp()
+    # The real constructor, so a new BrewData field gets its default here too; below only what these tests need to differ
+    bd = BrewData(Pin, None, preset.PINS, preset.TARGET_TEMPERATURES, preset.FEATURES, None, Temp(), Sensor(), utime)
     bd.relay_guard = types.SimpleNamespace(utime=utime, user_retry=lambda now, reason: None)   # user_retry: classes.note_activity (9103dc2) kutsuu; classes.get_boiler_temperature lukee sen kellon (TURVA-TOIMILAITE)
     bd.RELAY_PUMP, bd.RELAY_SOLENOID, bd.RELAY_HEATER = Pin(11), Pin(12), Pin(13)
     bd.SWITCH_BREW, bd.SWITCH_WATER, bd.SWITCH_STEAM = Pin(7), Pin(8), Pin(9)
@@ -202,7 +202,9 @@ bd = make_brew_data(); bd.pre_infusion_time = 3.0
 reason, out = run_shot_with(bd, 20)
 endl = [l for l in out if l.startswith('TS_END')]
 check('learned_ff_brew updated and bounded', 0.05 <= bd.learned_ff_brew <= 0.9 and bd.learned_ff_brew != 0.5, endl[0] if endl else '')
-check('learned_ff_pre updated', bd.learned_ff_pre != 0.3, 'pre %.2f' % bd.learned_ff_pre)
+# The PI path learns its own field; learned_ff_pre belongs to pre_infusion_phased (ba5e841)
+check('learned_ff_pi updated, learned_ff_pre untouched', bd.learned_ff_pi != 0.3 and bd.learned_ff_pre == 0.3,
+      'pi %.2f pre %.2f' % (bd.learned_ff_pi, bd.learned_ff_pre))
 
 
 # 7. the pump must not be chopped while the pressure is far below the target (user, 18.9.2026)

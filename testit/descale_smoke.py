@@ -39,8 +39,8 @@ class Rig:
     def __init__(self, path, user):
         self.ms, self.path, self.user = 0, path, user
         self.bar, self.pulses, self.modes, self.dry = 0.0, [], [], 0
-        self.confirms = 0
-        sensor = types.SimpleNamespace(read_temperature=lambda: 48.0, c1_active=lambda: False,
+        self.confirms, self.temp, self.cool_rate, self.first_pulse_temp = 0, 48.0, 0.0, None
+        sensor = types.SimpleNamespace(read_temperature=lambda: self.temp, c1_active=lambda: False,
                                        c1_temperature=lambda: None, c1_ms=lambda: None)
         ps = types.SimpleNamespace(gain=1.0, offset=0.0, get_pressure=lambda: self.bar,
                                    pressure_sensor=types.SimpleNamespace(read_u16=lambda: 0))
@@ -70,10 +70,13 @@ class Rig:
 
     async def step(self, ms):    # asyncio.sleep_ms
         self.ms += ms
+        self.temp -= self.cool_rate * ms / 60000     # C/min
         self.bd.relay_guard.poll()
         p = self.pump.value()
         if p and not self.pump_prev:
             self.pulses.append(self.bd.mode)
+            if self.first_pulse_temp is None:
+                self.first_pulse_temp = self.temp
         self.pump_prev = p
         if p and not self.sol.value():
             self.dry += 1
@@ -187,6 +190,46 @@ def main():
     r = Rig(os.path.join(tmp.name, 'puuttuu', 'x.json'), confirming)
     reason = r.run()
     check('E1 lippu ei tallennu: state, ei pulsseja', reason == 'state' and not r.pulses, reason)
+
+    # G. a hot boiler cools before the acid; the switch is not asked for before that
+    D.save_acid_left(False, path)
+    r = Rig(path, confirming)
+    r.temp, r.cool_rate = 95.0, 1.0
+    reason = r.run()
+    waits = [m for m in r.modes if m.startswith('DESCALE_')]
+    check('G1 kuuma kattila: done', reason == 'done', reason)
+    check('G2 jaahdytys ennen kuittausta', waits[:2] == ['DESCALE_COOL', 'DESCALE_WAIT_ACID'], waits[:3])
+    check('G3 happo vasta <= %d C' % D.ACID_MAX_C, r.first_pulse_temp <= D.ACID_MAX_C, r.first_pulse_temp)
+    check('G4 tavoite jaahdytyksessa %d C' % D.DESCALE_TEMP_C, r.targets == {D.DESCALE_TEMP_C}, r.targets)
+    r = Rig(path, confirming)
+    r.temp = 200.0                      # TemperatureSensor: permanent fault
+    reason = r.run()
+    check('G5 ei jaahdy tai anturivika: hot, ei pulsseja', reason == 'hot' and not r.pulses and r.all_off()
+          and D.load_acid_left(path) is False, (reason, len(r.pulses)))
+    r = Rig(path, dev_safe)
+    r.temp = 95.0
+    reason = r.run()
+    check('G6 dev_safe keskeyttaa jaahdytyksen', reason == 'devsafe' and not r.pulses, reason)
+    D.save_acid_left(True, path)
+    r = Rig(path, confirming)
+    r.temp = 95.0
+    reason = r.run()
+    check('G7 pelkka huuhtelu ei odota jaahtymista', reason == 'done' and 'DESCALE_COOL' not in r.modes, reason)
+
+    # H. warning flag in BrewData, and main.py reads it at boot before anything heats
+    r = Rig(path, after_pulses(3, switch_off))
+    D.save_acid_left(False, path)
+    r.run()
+    check('H1 keskeytys: acid_left paalla', r.bd.acid_left is True)
+    r.sw.v = 0
+    r.user = confirming
+    r.run()
+    check('H2 huuhtelu: acid_left pois', r.bd.acid_left is False)
+    with open(os.path.join(HERE, '..', 'pico', 'main.py')) as f:
+        src = f.read()
+    order = [src.find(s) for s in ('brew_data.acid_left = load_acid_left()', "print('ACID_LEFT",
+                                   'await run_backflush(', 'await fast_heatup(', 'if brew_data.acid_left:\n            LED')]
+    check('H3 main.py: varoitus ennen lammitysta, LED silmukassa', -1 not in order and order == sorted(order), order)
 
     # F. commands
     bd = Rig(path, confirming).bd

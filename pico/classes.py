@@ -252,6 +252,7 @@ class BrewData:
         # Pelkka purkusykli (pvent:): TILAUS-H kohta 3
         self.pvent_request      = False
         self.descale_request    = None    # 'full' | 'rinse' (descale.py)
+        self.acid_left          = False   # descaling acid still in the boiler (acidflag.py)
         self.pvent_abort        = False
         # Learned pump feed-forward per phase (RAM, from the previous shot's average duty)
         self.learned_ff_pre     = 0.3

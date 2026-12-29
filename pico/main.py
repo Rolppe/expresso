@@ -31,6 +31,7 @@ from brew_logger        import BrewSessionLogger, brew_log_service
 from secrets            import ssid, password
 from preset             import FEATURES, PINS, MAX31865_CONFIG, TARGET_TEMPERATURES, DIAGNET, BLE
 from backflush          import run_backflush
+from acidflag           import load_acid_left
 
 # Small lazy modules after the big imports (see PRELOAD note above)
 import math
@@ -235,6 +236,11 @@ async def local_program(brew_data):
     # LOAD SAVED SETTINGS
     load_settings(json, brew_data)
 
+    # Descaling was interrupted (abort or power cut): warn before the boiler heats; the LED blinks in the main loop
+    brew_data.acid_left = load_acid_left()
+    if brew_data.acid_left:
+        print('ACID_LEFT descaling acid in the boiler: do not brew, run descale:rinse')
+
     # INITIALIZE THERMOSTAT
     thermostat = Thermostat(brew_data, TARGET_TEMPERATURES, RELAY_HEATER, temperature_sensor, utime)
 
@@ -317,6 +323,10 @@ async def local_program(brew_data):
 
         # RUN THERMOSTAT
         thermostat.run()
+
+        # Descaling acid left in the boiler: the brew LED blinks until the rinses are complete
+        if brew_data.acid_left:
+            LED_SWITCH_BREW.value((_now // 1000) % 2)
         
         # PRESSURE CALIBRATION (requested from the app over BLE)
         pcal_stage = brew_data.take_pressure_calibration_request()
