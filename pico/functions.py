@@ -3903,6 +3903,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                                 g = clock.isku(rl_t, tq, bar, rl_g)[1]
                                 if g == 0: rl_lrn += 1
                                 elif g == 3: rl_cal += 1
+                                elif g == 4: pass          # opetti viiveen (clock.lag_n)
                                 else: rl_pg += 1
                                 rl_t = None
             if stop0: reason = stop0
@@ -3951,9 +3952,10 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     # V-3601: Tavg_us = saman ajon keskijakso: lukitus- ja viimeisen lasketun reunan vali / jaksojen maara. Kellon vaihe
     # korjautuu mittauksista, joten keskiarvo on riippumaton vertailu T_us:lle (EB_END2 oli eri ajosta). 0 = lukitus alle 1 s.
     Tavg_us = Tavg_dt / Tavg_n if Tavg_n else 0.0
-    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d isku_cal=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d logn=%d z=' % (
+    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d isku_cal=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d logn=%d lagn=%d lag=%d z=' % (
         rlm, rls, rln, gm, gs, gn, rl_miss, rl_lrn, rl_pg, rl_cal, mf0, mf1, clock.T if clock is not None else 0.0, T0_us,
-        Tavg_us, Tavg_n, clock.traja if clock is not None else 0, rl_n), end='')
+        Tavg_us, Tavg_n, clock.traja if clock is not None else 0, rl_n,
+        clock.lag_n if clock is not None else 0, clock.lag if clock is not None else 0), end='')
     for i, x in enumerate(rl_z):
         print(',%d' % x if i else '%d' % x, end='')
     print(' zg=', end='')

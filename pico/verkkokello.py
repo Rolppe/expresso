@@ -48,6 +48,13 @@ R_ISKU_GATE = 3     # |z| > 3 sd -> isku ei paivita kelloa (smoke 15.12.2026: mu
 # (rele paalla jo ennen kohtaa) ja matalan paineen viive poikkeaa (09c37ee: gap-iskut 0,9-2,4 bar, z-harha +2,6 ms
 # ajoi T:n 35 us/jakso yli). Isku paivittaa kelloa vain kalibroiduissa oloissa, kunnes viive(p) on mitattu.
 P_ISKU_MIN_BAR = 7.0
+# Iskuviiveen oppi (V-3601, 29.12.2026): viive riippuu linjasta (18,8 ms 15.12., 13,2 ms 29.12.), joten vakiolla
+# iskuoppi siirsi kelloa 5,6 ms, kun IQ-ikkunat loppuivat. Niin kauan kuin IQ-ikkunoita hyvaksytaan, isku ei paivita
+# kelloa vaan opettaa viiveen IQ-kelloa vasten; IQ:n loputtua iskuoppi kayttaa opittua viivetta. RISE_LAG_US on
+# kaytossa vain, jos IQ loppui ennen LAG_N_MIN iskua.
+IQ_TUORE_US = 500000    # IQ ohjaa kelloa, kun viimeisesta hyvaksytysta ikkunasta on enintaan tama (~3 ikkunaa)
+LAG_N_MIN = 16          # iskuja; keskiarvon virhe R_ISKU_SD_US / 4 = noin 0,4 ms
+LAG_ALPHA = 1 / 64      # liukuvan keskiarvon paino, kun iskuja on yli 64 (viive seuraa painetta)
 
 _TAB_N = 256
 _COS = [math.cos(2 * math.pi * i / _TAB_N) for i in range(_TAB_N)]
@@ -67,6 +74,8 @@ class Verkkokello:
         self.last_amp, self.last_g, self.last_z = 0.0, -3, 0.0
         self.amp_ref, self.gate_run, self.gated, self.rebased = None, 0, 0, 0
         self.p_ref, self.p_run, self.pgated = None, 0, 0
+        self.iq_ok_t = None                 # viimeisen kelloa paivittaneen IQ-ikkunan hetki
+        self.lag, self.lag_n = float(RISE_LAG_US), 0
 
     def _m(self, t):
         return (utime.ticks_diff(t, self.ref) - self.frac) / self.T
@@ -214,14 +223,22 @@ class Verkkokello:
         return 0 if self.pgate(p) else 2
 
     def isku(self, t_on, t_rise, p, gap=False):
-        """Kuvion iskusta: z = (t_rise - RISE_LAG_US) - edge(t_on) modulo T (puoliaalto: yksi aktiivinen nollakohta
-        jaksossa). Paineportti kuten IQ-ikkunalla (amplitudiportti ei: IQ-amp 9 barissa = kohina). Poikkeamaportti:
-        |z| > R_ISKU_GATE sd ei paivita (nousun tunnistus vareilysta heiluttaisi kelloa). Palauttaa (z, g),
-        g 0 = paivitti, 1 = poikkeamaportti hylkasi, 2 = paineportti hylkasi, 3 = kalibroinnin ulkopuolella
-        (gap-isku tai p < P_ISKU_MIN_BAR; ei koske paineportin viitetta)."""
-        z = utime.ticks_diff(utime.ticks_add(t_rise, -RISE_LAG_US), self.edge(t_on))
+        """Kuvion iskusta: z = (t_rise - viive) - edge(t_on) modulo T (puoliaalto: yksi aktiivinen nollakohta
+        jaksossa). viive = opittu self.lag, tai RISE_LAG_US ennen LAG_N_MIN iskua. Kun IQ ohjaa kelloa, isku vain
+        opettaa viiveen. Muuten paineportti kuten IQ-ikkunalla (amplitudiportti ei: IQ-amp 9 barissa = kohina) ja
+        poikkeamaportti: |z| > R_ISKU_GATE sd ei paivita (nousun tunnistus vareilysta heiluttaisi kelloa).
+        Palauttaa (z, g), g 0 = paivitti, 1 = poikkeamaportti hylkasi, 2 = paineportti hylkasi, 3 = kalibroinnin
+        ulkopuolella (gap-isku tai p < P_ISKU_MIN_BAR; ei koske paineportin viitetta), 4 = opetti viiveen."""
+        cal = not gap and p >= P_ISKU_MIN_BAR
+        opi = cal and self.iq_ok_t is not None and utime.ticks_diff(t_on, self.iq_ok_t) <= IQ_TUORE_US
+        lag = self.lag if opi or self.lag_n >= LAG_N_MIN else RISE_LAG_US
+        z = utime.ticks_diff(t_rise, self.edge(t_on)) - lag
         z -= self.T * round(z / self.T)
-        if gap or p < P_ISKU_MIN_BAR: return z, 3
+        if not cal: return z, 3
+        if opi:
+            self.lag_n += 1
+            self.lag += z * max(1 / self.lag_n, LAG_ALPHA)
+            return z, 4
         if not self.pgate(p): return z, 2
         if abs(z) > R_ISKU_GATE * R_ISKU_SD_US: return z, 1
         self.update(t_on, z, R_ISKU_SD_US * R_ISKU_SD_US)
@@ -247,5 +264,7 @@ class Verkkokello:
             return (z, amp, mean, -1)   # vain lokiin (nousu, TILAUS-G): ei portteja, ei paivitysta
         g = self.accept(amp, mean)
         self.last_g = g
-        if g == 0: self.update(t_mid, z)
+        if g == 0:
+            self.update(t_mid, z)
+            self.iq_ok_t = t
         return (z, amp, mean, g)
