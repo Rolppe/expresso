@@ -108,6 +108,33 @@ def main():
     print('CX_NE-etumatka ms (keruuhetkella): min %.1f max %.1f, n=%d, CX_NE=%d' % (
         min(all_leads) / 1000, max(all_leads) / 1000, len(all_leads), CL.CX_NE))
 
+    # V-3601: KURI_LATE nimeaa myohastymista edeltavan tyon, sen keston ja etumatkan. Ilman pitkaa keruuta rivi on tyhja;
+    # yksi 45 ms pidennetty keruu (simulaattorissa ~62 ms) lukituksen jalkeen myohastyttaa jonon, ja rivi osoittaa sen
+    # keruuksi. Pidennys >= 60 ms tyhjentaa jonon yli CX_STARVE_US: ajo paattyy reason=starve eika myohastymaa kirjata.
+    for gc_long in (0, 45000):
+        bd = c1x_bd(3, phi_us=11000.0)
+        orig, n_gc = GC.collect, [0]
+
+        def collect():
+            orig()
+            n_gc[0] += 1
+            if gc_long and n_gc[0] == 12:
+                U.us += gc_long
+        GC.collect = collect
+        try:
+            txt, _ = K.run(bd, 12.0, seed=3)
+        finally:
+            GC.collect = orig
+        line = next((l for l in txt.splitlines() if l.startswith('KURI_LATE')), '')
+        err = int(K.E.field(txt, 'KURI_END', 'err') or -1)
+        recs = [x.split(':') for x in line.split()[2:]]
+        if gc_long:
+            ok = err > 0 and 0 < len(recs) <= err and recs[0][1] == 'gc' and int(recs[0][2]) >= gc_long and \
+                int(recs[0][3]) >= F.EU_C1X_GC_LEAD_US and int(recs[0][4]) >= 0 and int(recs[0][5]) < 0
+        else:
+            ok = err == 0 and line.strip() == 'KURI_LATE n=0'
+        check('KURI_LATE, keruu +%d ms' % (gc_long // 1000), ok and n_gc[0] >= 12, 'err=%d %s' % (err, line))
+
     # kswp-askeleet c1x:lla: KSWP_STEP-rivit, rate vaihtuu, reason=kswp_done
     bd = c1x_bd(0, phi_us=7300.0, delta=0.3)
     txt, _ = KS.run_steps(bd, [(10, 3000), (25, 3000), (40, 3000)], seed=2)

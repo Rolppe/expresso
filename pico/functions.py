@@ -3533,6 +3533,8 @@ KURI_CYCLES = 50             # iskut jaetaan tasaisesti 50 jakson (1 s) kehyksee
 # myohastya tai aikaistua ~10 ms vaihtamatta iskua. kuri2-5 kytkivat mielivaltaisessa vaiheessa: reuna lahella Z:aa ja
 # 15-28 ms keruu tai tehtavan vuoro -> isku tuplaantui tai jai pois.
 KURI_ERR_US = 9000           # paatos yli taman myohassa voi vaihtaa iskun -> err
+KURI_LATE_N = 12            # V-3601: KURI_LATE-rivin myohastymia enintaan
+KURI_WORK = ('iq', 'gc', 'pr', 'yld')   # raskaan tyon lajit, jm:n jarjestys
 KURI_GC_SLOTS = 15           # hallittu keruu joka 15. paatoskohdassa (~300 ms, vrt. EU_GC_MS)
 KURI_PRINT_SLOTS = 10        # KURI-rivi joka 10. paatoskohdassa (~200 ms)
 KURI_WORK_LEAD_US = 17000    # vanha polku: asyncio-vuoro (<= 15 ms) myos, kun rele on paalla ja seuraava kohta on vahintaan nain kaukana
@@ -3638,6 +3640,12 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     mf0 = -1                     # K7d: vapaa keko (kt) ennen ajoa; loppuarvo KURI_RLAG-riville (mem_free 7 ms, ei silmukassa)
     clock = None
     jm = [0, 0, 0, 0]   # V-3601: iq, gc, pr (print), yld (sleep_ms(0)) enimmaiskesto us
+    # V-3601: edellinen raskas tyo (c1x): laji (jm:n indeksi, -1 = ei tyota kohtien valissa), kesto, etumatka alussa, loppuhetki
+    hw = [-1, 0, 0, 0]
+    # V-3601: tilanne edellisessa kirjauksessa: kohta, laji, kesto, etumatka, tyon lopusta kirjaukseen, vara kirjauksessa
+    # (q_dl - nyt; negatiivinen = ydin 0 kirjoitti tapahtuman myohassa, positiivinen = viive syntyi ytimessa 1)
+    wb = [0, -1, 0, 0, 0, 0]
+    lates = []          # wb:n kopio jokaisesta err-kasvusta (enintaan KURI_LATE_N); KURI_LATE-rivi
     rate = min(KURI_CYCLES, max(1, int(getattr(brew_data, 'throttle_set', 25))))
     if steps:
         rate = min(KURI_CYCLES, max(1, int(steps[0][0])))
@@ -3655,6 +3663,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         def jmax_note(k, ta):
             d = utime.ticks_diff(utime.ticks_us(), ta)
             if d > jm[k]: jm[k] = d
+            if c1x:
+                hw[0], hw[1], hw[2] = k, d, utime.ticks_diff(ia.q_dl, ta)
+                hw[3] = utime.ticks_add(ta, d)
 
         phase_ok, iq_due, gc_due, pr_due = False, False, False, False
         ia = None                    # Iskuajastin: sama ajastus kuin uutossa (pre_infusion_phased)
@@ -3748,6 +3759,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     t = ia.t
                     if c1x:
                         # Kohdassa k toteutunut: err/lmax ytimen 1 myohastymista
+                        if cx[ia.i_late] != err and len(lates) < KURI_LATE_N:
+                            lates.append(tuple(wb))     # edellinen kirjaus kirjoitti myohastyneen tapahtuman
                         err, late_max = cx[ia.i_late], cx[CL.CX_LMAX]
                     else:
                         late_max = ia.late_max
@@ -3811,6 +3824,12 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         ia.pump_next = False
                         ceil_n += 1
                     # Kirjanpito, tauon alku (10 ms EU_OFF_US-kohdassa) ja seuraava kohta: Iskuajastin.book
+                    if c1x:
+                        ta = utime.ticks_us()
+                        wb[0], wb[1], wb[2], wb[3] = n_slot, hw[0], hw[1], hw[2]
+                        wb[4] = utime.ticks_diff(ta, hw[3]) if hw[0] >= 0 else 0
+                        wb[5] = utime.ticks_diff(ia.q_dl, ta)
+                        hw[0], hw[1], hw[2] = -1, 0, 0
                     r = ia.book(t, p)
                     if r:
                         reason = r; break
@@ -3888,6 +3907,12 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d lidx=%d lwr=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d ceil=%d' % (
         reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, lidx, lwr, jm[0], jm[1], jm[2], jm[3],
         utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0, ceil_n))
+    if c1x:
+        # V-3601: kohta:tyo:kesto:etumatka:tyon lopusta kirjaukseen:vara (us), yksi err-kasvua kohti; pienina palasina (K7e)
+        print('KURI_LATE n=%d' % len(lates), end='')
+        for x in lates:
+            print(' %d:%s:%d:%d:%d:%d' % (x[0], KURI_WORK[x[1]] if x[1] >= 0 else '-', x[2], x[3], x[4], x[5]), end='')
+        print()
     rlm, rls, rln = _rl_stat(rl_z)
     gm, gs, gn = _rl_stat(rl_zg)
     # K7e 16.12.2026: yhtena merkkijonona z-lista (~2,4 kt) kaatui MemoryErroriin ajon jalkeen (keko pirstoutunut),
