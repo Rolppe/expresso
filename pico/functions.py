@@ -3640,6 +3640,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
     rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
+    iq_z, iq_g, iq_n = [], [], []   # V-3601: IQ-ikkunan z (us), portti g ja iskujen maara (z + zg) sulkuhetkella -> KURI_RLAG iqz/iqg/iqn
     rl_cal, rl_zp, rl_zgp = 0, [], []      # V-3601: kalibrointiportin ohitukset; iskun paine (0,1 bar) z/zg-jarjestyksessa
     mf0 = -1                     # K7d: vapaa keko (kt) ennen ajoa; loppuarvo KURI_RLAG-riville (mem_free 7 ms, ei silmukassa)
     clock = None
@@ -3691,6 +3692,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                 if res is not None:
                     windows += 1
                     if res[3] == 0: learned += 1
+                    if len(iq_z) < RL_MAX:
+                        iq_z.append(int(res[0])); iq_g.append(res[3]); iq_n.append(len(rl_z) + len(rl_zg))
             elif gc_ok and gc_due:
                 gc_due = False
                 ta = utime.ticks_us()
@@ -3944,7 +3947,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     print(' zg=', end='')
     for i, x in enumerate(rl_zg):
         print(',%d' % x if i else '%d' % x, end='')
-    for nm, xs in ((' zp=', rl_zp), (' zgp=', rl_zgp)):
+    for nm, xs in ((' zp=', rl_zp), (' zgp=', rl_zgp), (' iqz=', iq_z), (' iqg=', iq_g), (' iqn=', iq_n)):
         print(nm, end='')
         for i, x in enumerate(xs):
             print(',%d' % x if i else '%d' % x, end='')
