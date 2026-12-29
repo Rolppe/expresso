@@ -64,7 +64,7 @@ class Verkkokello:
         self.r = SIGMA1 * SIGMA1 / N_WIN + SIGMAW * SIGMAW
         self.q = Q_D * Q_D
         self.iq_n = 0
-        self.last_amp, self.last_g = 0.0, -3
+        self.last_amp, self.last_g, self.last_z = 0.0, -3, 0.0
         self.amp_ref, self.gate_run, self.gated, self.rebased = None, 0, 0, 0
         self.p_ref, self.p_run, self.pgated = None, 0, 0
 
@@ -235,11 +235,12 @@ class Verkkokello:
         Q = self.iq_sq - mean * self.iq_ss
         amp = 2.0 * math.sqrt(I * I + Q * Q) / n
         self.iq_n = 0
-        self.last_amp, self.last_g = amp, -2   # KURI-lokiin (K7 iskuvaje): -2 = alle AMP_MIN
-        if amp < AMP_MIN: return None
         ang = math.atan2(Q, I)
         z = ang * self.iq_T / (2 * math.pi) - LAG_US
         z -= self.iq_T * round(z / self.iq_T)
+        # KURI-lokiin (K7 iskuvaje): -2 = alle AMP_MIN; z myos silloin (V-3601), mutta kelloa se ei paivita
+        self.last_amp, self.last_g, self.last_z = amp, -2, z
+        if amp < AMP_MIN: return None
         half = utime.ticks_diff(t, self.iq_t0) // 2
         t_mid = utime.ticks_add(self.iq_t0, half)
         if not learn:

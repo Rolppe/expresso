@@ -279,6 +279,27 @@ def main():
     check('13 viiveloki pitaa ajon viimeiset iskut', max(len(a[0]), len(a[2])) > om and r[4] == a[4]
           and a[4][0] == len(a[0]) + len(a[2]) and all(x == y[-om:] for x, y in zip(r[:4], a[:4])),
           (om, [len(x) for x in r], [len(x) for x in a], r[4], a[4]))
+    # 14: KURI-rivin iqz/rz/rg (V-3601): rz on kirjattu viive (rg = lista z/zg), -1 = ei uutta iskua; iqz myos, kun g=-2
+    import re
+    import verkkokello as VK
+    oa = VK.AMP_MIN
+    rows = []
+    try:
+        for VK.AMP_MIN in (oa, 1e9):     # 1e9: jokainen ikkuna alle rajan -> vain g=-2; 12 s: iskut mahtuvat RL_MAX:iin
+            txt, t_call = run(Bd(rate=25, phi_us=7300.0), 12.0, seed=2)
+            ls = [[int(x) for x in m] for m in re.findall(r'^KURI t=.* g=(-?\d+) .* iqz=(-?\d+) rz=(-?\d+) rg=(-?\d+)$', txt, re.M)]
+            rows.append((len(re.findall(r'^KURI t=', txt, re.M)), ls,
+                         [set((E.field(txt, 'KURI_RLAG', k) or '').split(',')) for k in ('z', 'zg')]))
+    finally:
+        VK.AMP_MIN = oa
+    n, ls, zs = rows[0]
+    got = [x for x in ls if x[3] >= 0]
+    check('14a KURI-rivin rz on viivelokissa', n == len(ls) and len(got) > 20 and all(str(x[2]) in zs[x[3]] for x in got),
+          (n, len(ls), len(got)))
+    n, ls, zs = rows[1]
+    low = [x for x in ls if x[0] == -2]
+    check('14b iqz myos alle AMP_MIN:n', n == len(ls) and len(low) > 20 and len(set(x[1] for x in low)) > 5
+          and all(abs(x[1]) <= 10100 for x in low), (n, len(ls), len(low)))
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
 

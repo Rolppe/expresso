@@ -3648,6 +3648,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
     rl_n = 0                     # kirjattuja iskuja koko ajossa (KURI_RLAG logn=); z + zg = niista viimeiset
+    rl_d, rl_dg = 0, -1          # V-3601: viimeisin viive (us) ja gap (0/1) KURI-riville rz=/rg=; -1 = ei uutta edellisen rivin jalkeen
     iq_z, iq_g, iq_n = [], [], []   # V-3601: IQ-ikkunan z (us), portti g ja rl_n sulkuhetkella -> KURI_RLAG iqz/iqg/iqn
     rl_cal, rl_zp, rl_zgp = 0, [], []      # V-3601: kalibrointiportin ohitukset; iskun paine (0,1 bar) z/zg-jarjestyksessa
     mf0 = -1                     # K7d: vapaa keko (kt) ennen ajoa; loppuarvo KURI_RLAG-riville (mem_free 7 ms, ei silmukassa)
@@ -3687,7 +3688,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
         async def heavy(tc, tst, iq_ok, gc_ok, y_ok):
             # Yksi raskas tyo paatoskohdan jalkeen: kellon ikkunan sulku, hallittu keruu tai tulostus + asyncio-vuoro.
             # Vanha polku: gc_ok = y_ok = paatos ajallaan; c1x: etumatka vahintaan EU_C1X_GC_LEAD_US / EU_C1X_YIELD_LEAD_US
-            nonlocal iq_due, gc_due, pr_due, windows, learned
+            nonlocal iq_due, gc_due, pr_due, windows, learned, rl_d, rl_dg
             if iq_ok and iq_due:
                 iq_due = False
                 ta = utime.ticks_us()
@@ -3720,10 +3721,12 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                     ta = utime.ticks_us()
                     sd_p = clock.sd_us(tc)   # lock= nykytila, ei phase_ok-salpa (K7)
                     rlm, rls, rln = _rl_stat(rl_z)
-                    print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d win=%d lrn=%d amp=%.3f g=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d rlag=%d/%d/%d/m%d' % (
+                    print('KURI t=%d bar=%.2f filt=%.2f w=%.1f n=%d lock=%d sd=%d err=%d lmax=%d win=%d lrn=%d amp=%.3f g=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d rlag=%d/%d/%d/m%d iqz=%d rz=%d rg=%d' % (
                         utime.ticks_diff(utime.ticks_ms(), start), p, p_filt, brew_data.get_weight() or 0.0,
                         ia.strokes, 1 if clock.locked(tc, sd_p) else 0, sd_p, err, late_max, windows, learned,
-                        clock.last_amp, clock.last_g, jm[0], jm[1], jm[2], jm[3], rlm, rls, rln, rl_miss))
+                        clock.last_amp, clock.last_g, jm[0], jm[1], jm[2], jm[3], rlm, rls, rln, rl_miss,
+                        clock.last_z, rl_d, rl_dg))
+                    rl_d, rl_dg = 0, -1
                     jmax_note(2, ta)
                     return
                 ta = utime.ticks_us()
@@ -3895,7 +3898,8 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                             elif bar > rl_b + RL_RISE_BAR:
                                 if rl_log:
                                     rl_n += 1
-                                    _rl_add(rl_zg if rl_g else rl_z, rl_zgp if rl_g else rl_zp, utime.ticks_diff(tq, rl_e), bar)
+                                    rl_d, rl_dg = utime.ticks_diff(tq, rl_e), 1 if rl_g else 0
+                                    _rl_add(rl_zg if rl_g else rl_z, rl_zgp if rl_g else rl_zp, rl_d, bar)
                                 g = clock.isku(rl_t, tq, bar, rl_g)[1]
                                 if g == 0: rl_lrn += 1
                                 elif g == 3: rl_cal += 1
