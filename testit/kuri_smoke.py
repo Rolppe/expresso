@@ -236,6 +236,26 @@ def main():
     check('10 lukituksen jalkeen tauot 10 ms passiivisella puolijaksolla (EU_OFF_US-kohta)',
           lock_ms > 0 and len(short) > 150 and len(good) >= 0.95 * len(short), (lock_ms, len(short), len(good)))
 
+    # 11: kello lukittuu jakson alarajalla (M3b4: T0_us=19950, Tavg_n 8 liikaa) -> Tavg on silti todellinen jakso
+    import verkkokello as VK
+    ok = VK.Verkkokello
+
+    class Rajalla(ok):
+        def sd_us(self, t):
+            if not getattr(self, 'pakotettu', False) and 2.5 * ok.sd_us(self, t) < F.EU_PHASE_OK_US:
+                self.pakotettu, self.T, self.d = True, 19950.0, 0.0
+                self.P[1][1] = 45.0 ** 2
+                self.P[0][1] = self.P[1][0] = self.P[1][2] = self.P[2][1] = 0.0
+            return ok.sd_us(self, t)
+    VK.Verkkokello = Rajalla
+    try:
+        bd = Bd(rate=25, phi_us=7300.0)
+        txt, t_call = run(bd, 60.0, seed=2)
+    finally:
+        VK.Verkkokello = ok
+    t0, tavg, tn = (float(E.field(txt, 'KURI_RLAG', k) or 0) for k in ('T0_us', 'Tavg_us', 'Tavg_n'))
+    check('11 Tavg_us = todellinen jakso, vaikka T0 on alarajalla', t0 < 19960 and tn > 2000 and abs(tavg - CYC) < 2.0,
+          (t0, tavg, tn, CYC))
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
 
