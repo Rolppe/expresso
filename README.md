@@ -16,6 +16,7 @@ The repository also holds the host tools, the test suite, device logs, and the w
 - Runs shots as pre-infusion, brew and soft pressure release against a pressure target, or against a flow target when the drip-tray scale is present.
 - Weighs the drip tray with two load cells: weight, flow in g/s, first-drop detection, tray-full tracking, tare and calibration wizards.
 - Steam and hot-water modes from the machine's own switches; a backflush cleaning programme when the brew switch is on at power-up.
+- A descaling programme for citric acid (`descale`, `descale:rinse`): every phase starts from the brew switch. Simulated only, not yet run on the machine.
 - Streams live telemetry (5 Hz) to a phone, accepts settings, and delivers a 10 Hz log of every shot to the app ([protocol](docs/PROTOCOL.md)).
 - Pressure-sensor calibration wizard, stored on the device.
 - Sends all console output and per-shot samples as UDP to a collector (`diagnet/keraaja.py`), which can publish to Home Assistant.
@@ -130,11 +131,11 @@ RFC 5737 placeholders (`192.0.2.x`). After editing files in `pico/`, run `manife
 python3 testit/<name>_smoke.py        # prints OK/FAIL lines and a final RESULT line; exit code 0 = pass
 ```
 
-49 `*_smoke.py` files run the firmware modules on a desktop interpreter with fake clock, pins and sockets.
+50 `*_smoke.py` files run the firmware modules on a desktop interpreter with fake clock, pins and sockets.
 Control behaviour is covered by simulations and by device runs that cannot be repeated without the machine: further scripts in `testit/` and captured device logs.
 A device log is the evidence for a measurement, for example `testit/rate_probe.out` reports the MicroPython build the numbers came from.
 
-Result of running every smoke test once, 120 s timeout each, on macOS with Python 3.15 (21 December 2026): **48 of 49 exited 0.** The other one:
+Result of running every smoke test once, 120 s timeout each, on macOS with Python 3.15 (29 December 2026): **49 of 50 exited 0.** The other one:
 
 - `esiuutto_smoke.py`: 1 statistical check fails (case 14, hold peak +0.66 bar on average, 4 of 8 runs over the +0.7 bar limit).
 

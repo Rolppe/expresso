@@ -337,6 +337,12 @@ async def local_program(brew_data):
             await dev_run(pressure_sweep_run(brew_data, utime, asyncio, psweep_ms))
             continue
 
+        descale = brew_data.take_descale_request()
+        if descale:
+            from descale import descale_run
+            await dev_run(descale_run(brew_data, thermostat, utime, asyncio, descale == 'rinse'))
+            continue
+
         if brew_data.take_pressure_vent_request():
             from functions import pressure_vent_run
             await dev_run(pressure_vent_run(brew_data, utime, asyncio))

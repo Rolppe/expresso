@@ -31,13 +31,18 @@
   },
   {
     "name": "/classes.py",
-    "sha256": "6fd05120f5196ac1351a99420bc6fae075b0bccf3db733e86001681c1abe17be",
-    "size": 121955
+    "sha256": "6f37853b116ab11dbea937c740379f879a8c57049a6e1b5616ffc147f6f86d2a",
+    "size": 122460
   },
   {
     "name": "/commands.py",
-    "sha256": "ace57ea1a9dab70510112ea59c18c73f9fbfec53ba10f6221960248123912f6e",
-    "size": 35114
+    "sha256": "e0b386d5d21429c02ac695866fd51c9387b95a6b53f3c6b9808019c6c880d973",
+    "size": 35306
+  },
+  {
+    "name": "/descale.py",
+    "sha256": "69f46dda0409b29c3cb1671111a06950674d707566b928d57e12825d872c84dd",
+    "size": 5776
   },
   {
     "name": "/devsafe.py",
@@ -66,8 +71,8 @@
   },
   {
     "name": "/main.py",
-    "sha256": "9d0527ece1e380a7bbe0395732fc115cd16c308f82a0ae8c7f0df29a3a9a4cf5",
-    "size": 28943
+    "sha256": "3f54d39ba75943c3d74a2e596c22de6a414ef437e77808a76dec82a59b0b4e9f",
+    "size": 29178
   },
   {
     "name": "/preset.py",

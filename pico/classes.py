@@ -251,6 +251,7 @@ class BrewData:
         self.plen_reps          = None      # toistoja per pituus, oletus PLEN_REPS
         # Pelkka purkusykli (pvent:): TILAUS-H kohta 3
         self.pvent_request      = False
+        self.descale_request    = None    # 'full' | 'rinse' (descale.py)
         self.pvent_abort        = False
         # Learned pump feed-forward per phase (RAM, from the previous shot's average duty)
         self.learned_ff_pre     = 0.3
@@ -849,6 +850,9 @@ class BrewData:
             target_temperature = self.BACKFLUSH_PHASE_3_temperature
         elif self.mode == "BACKFLUSH_END":
             target_temperature = self.BACKFLUSH_END_temperature
+        elif self.mode.startswith("DESCALE_"):
+            from descale import DESCALE_TEMP_C
+            target_temperature = DESCALE_TEMP_C
         else:
             target_temperature = self.brew_temperature
         
@@ -1109,6 +1113,15 @@ class BrewData:
 
     def take_pressure_vent_request(self):
         r, self.pvent_request = self.pvent_request, False
+        return r
+
+    def request_descale(self, rinse_only=False):
+        if self.dev_safe: return False
+        self.descale_request = 'rinse' if rinse_only else 'full'
+        return True
+
+    def take_descale_request(self):
+        r, self.descale_request = self.descale_request, None
         return r
 
     def abort_mains_calibration(self):

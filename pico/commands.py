@@ -255,6 +255,10 @@ def handle_command(brew_data, command):
             try: brew_data.request_mains_calibration(float(arg))
             except Exception: pass
 
+    elif command in ('descale', 'descale:rinse'):
+        # Kalkinpoisto; pumppu käynnistyy vasta uuttokytkimestä (descale.py)
+        brew_data.request_descale(command == 'descale:rinse')
+
     elif command.startswith('pvent'):
         # pvent — pelkka purkusykli, ei pumppausta perassa (TILAUS-H kohta 3)
         brew_data.request_pressure_vent()

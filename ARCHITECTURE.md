@@ -44,6 +44,7 @@ diagnostics, and `testit/` runs the firmware modules on a desktop Python with fa
 | `scale.py`, `scalecal.py`, `smart_tray.py`, `water_tank.py` | Two-cell HX711 scale with flow fit and first-drop detector; calibration wizard; tray fill tracker; tank level estimate |
 | `verkkokello.py` | Mains-phase clock (Kalman filter plus I/Q phase measurement from pressure ripple) |
 | `backflush.py`, `ystall.py` | Backflush cleaning programme; asyncio turn-reservation test |
+| `descale.py` | Citric acid descaling: one acid phase and two rinses, started from the brew switch; remembers acid left in the boiler |
 | `lib/` | Adafruit MAX31865 and SPI device drivers (MIT), adapted for core 1 |
 | `ugit.py`, `api_functions.py`, `boot_bluetooth_test.py` | Not used by `main.py`; see the limitations in the README |
 
