@@ -176,6 +176,33 @@ ready, out = record(bd5, 20)
 check('no scale: log still made, raw HX 0, W 0', bd5.pending_brew_log is not None
       and all(x[4] == 0 and x[5] == 0 and x[6] == 0 for x in bd5.pending_brew_log['samples']))
 
+# V-3601: MicroPython's gc mark stack holds 64 objects, more rows than that must not mean more objects
+import brew_logger as _bl
+full = _bl._Rows(_bl.MAX_ROWS)
+check('full session reserved in at most 32 blocks', len(full._blocks) <= 32
+      and len(full._blocks) * _bl.ROWS_PER_BLOCK >= _bl.MAX_ROWS, '%d blocks' % len(full._blocks))
+grown = _bl._Rows()             # nothing reserved, as after a MemoryError in start()
+src = [[i, -i, 800, 150, 8388607, -8388608, 450, 3] for i in range(97)]
+for x in src:
+    grown.append(x)
+    full.append(x)
+full.trim()
+check('rows survive growing and trimming, slices and negative index', list(grown) == src and full[:] == src
+      and full[38:42] == src[38:42] and full[95:200] == src[95:] and full[-1] == src[-1] and len(full) == 97
+      and len(full._blocks) == 3)
+real_array = _bl.array
+def tight(code, init, left=[2]):
+    left[0] -= 1
+    if left[0] < 0:
+        raise MemoryError
+    return real_array(code, init)
+_bl.array = tight
+part = _bl._Rows(_bl.MAX_ROWS)
+_bl.array = real_array
+for x in src:
+    part.append(x)
+check('MemoryError while reserving: the shot still records', list(part) == src)
+
 # ---------------------------------------------------------------- 2. commands
 bd = brew_data()
 with contextlib.redirect_stdout(io.StringIO()) as o:
@@ -266,7 +293,7 @@ check('MTU 247: every piece <= 240 B', all(len(x) <= 240 for x in ble.sent), 'ma
 check('frame order meta, samples 0..n-1, end', [f['part'] for f in fr] == ['meta'] + ['samples'] * (steps - 2) + ['end']
       and [f['i'] for f in fr if f['part'] == 'samples'] == list(range(steps - 2)), str([f['part'] for f in fr][:4]))
 rows = [row for f in fr if f['part'] == 'samples' for row in f['rows']]
-check('rows arrive intact', rows == log['samples'], '%d vs %d' % (len(rows), len(log['samples'])))
+check('rows arrive intact', rows == log['samples'][:], '%d vs %d' % (len(rows), len(log['samples'])))
 meta = fr[0]
 check('meta: id, n_samples, n_parts, events, scale_meta', meta['id'] == log['id'] and meta['n_samples'] == len(rows)
       and meta['n_parts'] == steps - 2 and meta['events'] == log['events'] and 'scale_meta' in meta)

@@ -14,15 +14,22 @@
 #   loops keep their timing. Rows carry their own t_ms, so a missed 100 ms slot is a gap, not a shift.
 # - export_dict hands its lists over instead of deep-copying them: the copy doubled the peak heap.
 # - print instead of debug_log, which this firmware does not have.
+# - Rows are ints in array blocks (_Rows), not a list of lists: see ROWS_PER_BLOCK.
+
+from array import array
 
 MAX_SESSION_MS = 65000      # hard cap on a session (pre + brew + soft release)
 MIN_SESSION_MS = 15000      # shorter = accidental tap: discarded, no BLE log, no app prompt
 SAMPLE_INTERVAL_MS = 100    # 10 Hz
 MAX_EVENTS = 40
 # Rows a session can hold (MAX_SESSION_MS at 10 Hz plus the slot at t=0 and one spare). start() reserves
-# the row list once at this size: an appended list doubles its block mid-shot (256 -> 512 rows needed one
-# free 2048-byte block, MemoryError 15.11.2026 13.24.29 n=256, shot lost).
+# them all: storage that grows mid-shot needs a free block mid-shot (MemoryError 15.11.2026, shot lost).
 MAX_ROWS = MAX_SESSION_MS // SAMPLE_INTERVAL_MS + 2
+ROW_INTS = 8
+# MicroPython's gc mark stack holds 64 objects. A list of more than 64 row lists overflows it and the
+# collector rescans the whole heap: 25 -> 38 ms per collect from about row 64 on (V-3601, 29.12.2026).
+# 40 rows per block = 17 objects of 1280 B: far below 64, and no single 21 KB block is needed.
+ROWS_PER_BLOCK = 40
 # diagnet.DiagNet or None (EXPRESSO-DIAGNET 20.10.2026): main.py sets it; every row also goes to the network
 SINK = None
 
@@ -45,14 +52,58 @@ def phase_of(mode):
     return None
 
 
+class _Rows:
+    """Sample rows in fixed int blocks. Reads like a list of rows: len(), [i], [a:b] and iteration."""
+
+    def __init__(self, reserve=0):
+        self._blocks = []
+        self._n = 0
+        try:
+            while len(self._blocks) * ROWS_PER_BLOCK < reserve:
+                self._add_block()
+        except MemoryError:
+            pass                # heap too tight to reserve it all: append() adds the rest, the shot records
+
+    def _add_block(self):
+        self._blocks.append(array('i', bytes(4 * ROW_INTS * ROWS_PER_BLOCK)))
+
+    def append(self, row):
+        b, k = divmod(self._n, ROWS_PER_BLOCK)
+        if b == len(self._blocks):
+            self._add_block()
+        block = self._blocks[b]
+        k *= ROW_INTS
+        for v in row:
+            block[k] = v
+            k += 1
+        self._n += 1
+
+    def trim(self):
+        """Free the reserved blocks no row reached."""
+        del self._blocks[(self._n + ROWS_PER_BLOCK - 1) // ROWS_PER_BLOCK:]
+
+    def __len__(self):
+        return self._n
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[j] for j in range(*i.indices(self._n))]
+        if i < 0:
+            i += self._n
+        if not 0 <= i < self._n:
+            raise IndexError('row')
+        b, k = divmod(i, ROWS_PER_BLOCK)
+        k *= ROW_INTS
+        return list(self._blocks[b][k:k + ROW_INTS])
+
+
 class BrewSessionLogger:
     def __init__(self, utime):
         self.utime = utime
         self._state = _ST_IDLE
         self._t0 = 0
         self._next_sample = 0
-        self._samples = []
-        self._n = 0
+        self._samples = _Rows()
         self._events = []
         self._truncated = False
         self._id = 0
@@ -65,17 +116,13 @@ class BrewSessionLogger:
         """New shot (brew switch on). A new shot replaces an unacked one."""
         self._id = (self._id + 1) & 0xFFFF or 1
         self._t0 = now
-        self._samples = []      # drop the old list before reserving the new one
+        self._samples = None    # drop the old rows before reserving the new ones
         try:
             import gc
             gc.collect()
         except ImportError:
             pass
-        try:
-            self._samples = [None] * MAX_ROWS
-        except MemoryError:
-            self._samples = []  # no block that large: fall back to growing, the shot still records
-        self._n = 0
+        self._samples = _Rows(MAX_ROWS)
         self._events = [['session_start', 0]]
         self._truncated = False
         self._next_sample = now
@@ -130,11 +177,7 @@ class BrewSessionLogger:
                 int(round(self.session_weight(weight_g) * 10.0)),
                 (1 if pump_on else 0) | ((1 if heater_on else 0) << 1),
             ]
-            if self._n < len(self._samples):
-                self._samples[self._n] = row
-            else:
-                self._samples.append(row)
-            self._n += 1
+            self._samples.append(row)
             if SINK is not None:
                 SINK.sample(row)
         return False
@@ -159,10 +202,10 @@ class BrewSessionLogger:
         return self._id
 
     def export_dict(self):
-        """The brew_log body for BLE. Hands the sample and event lists over and returns to IDLE: the log
+        """The brew_log body for BLE. Hands the rows and the event list over and returns to IDLE: the log
         then lives only in brew_data.pending_brew_log until the app acks it."""
         samples, events = self._samples, self._events
-        del samples[self._n:]   # in place: the reserved tail goes, no copy of the rows
+        samples.trim()          # in place: the reserved tail goes, no copy of the rows
         out = {
             'type': 'brew_log',
             'v': 3,
@@ -183,9 +226,8 @@ class BrewSessionLogger:
 
     def abandon(self):
         if SINK is not None and self._state == _ST_RECORDING:
-            SINK.shot_end('abandon', self._n)
-        self._samples = []
-        self._n = 0
+            SINK.shot_end('abandon', len(self._samples))
+        self._samples = _Rows()
         self._events = []
         self._scale_meta = None
         self._state = _ST_IDLE
@@ -197,8 +239,8 @@ class BrewSessionLogger:
     def _finalize(self, now, weight_g, reason):
         t_ms = self._rel_ms(now)
         if SINK is not None:
-            SINK.shot_end(reason, self._n)
-        if t_ms < MIN_SESSION_MS or not self._n:
+            SINK.shot_end(reason, len(self._samples))
+        if t_ms < MIN_SESSION_MS or not len(self._samples):
             print('BREW_LOG discard id=%d t=%d < %d reason=%s' % (self._id, t_ms, MIN_SESSION_MS, reason))
             self._state = _ST_IDLE      # shot_end already went out above
             self.abandon()
@@ -207,7 +249,7 @@ class BrewSessionLogger:
         self._scale_at_end_g = self.session_weight(weight_g)
         self._state = _ST_READY
         print('BREW_LOG ready id=%d n=%d ev=%d trunc=%d end_w=%.1f reason=%s' % (
-            self._id, self._n, len(self._events), 1 if self._truncated else 0,
+            self._id, len(self._samples), len(self._events), 1 if self._truncated else 0,
             self._scale_at_end_g, reason))
         return True
 

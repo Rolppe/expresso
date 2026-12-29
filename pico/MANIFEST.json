@@ -31,8 +31,8 @@
   },
   {
     "name": "/brew_logger.py",
-    "sha256": "5c0f7a032c57f68c350f95d450d2ed1b696921bd81d7e396c4639ecc9d0e7798",
-    "size": 10126
+    "sha256": "b9f4c4e50a02e055e947222935eae50ba3037501b72e9d56795b562645ea2b31",
+    "size": 11594
   },
   {
     "name": "/classes.py",
