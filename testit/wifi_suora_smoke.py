@@ -197,6 +197,13 @@ for i, c in enumerate(('stby:30', 'stbt:90', 'pit:5', 'srt:4', 'pip:2.5', 'bp:9'
     send(c, 30 + i)
 ok_all = acks()
 check('every app command allowed', len(ok_all) == 13 and all(x['r'] in ('ok', 'updated') for x in ok_all), ok_all)
+# Descaling: only the two exact commands (the pump still waits for the brew switch, descale.py)
+SOCK.take()
+for i, c in enumerate(('descale', 'descale:rinse', 'descale:x', 'descalex')):
+    send(c, 44 + i)
+got = [x['r'] for x in acks()]
+check('descale and descale:rinse allowed, nothing else with that prefix',
+      len(got) == 4 and all(r in ('ok', 'updated') for r in got[:2]) and got[2:] == ['denied', 'denied'], got)
 
 # ---- subscribe and stream --------------------------------------------------------------------------
 SOCK.take()

@@ -29,7 +29,8 @@ STEP_IDLE_MS = 500
 KEY_FILE = 'link_key.txt'
 DENY_LOG_MS = 10000
 
-ALLOWED_EXACT = ('sync', 'get:settings', 'settings?', 'brew_log?', 'brew_log:get', 'tare', 'sub', 'stby?', 'peq?')
+ALLOWED_EXACT = ('sync', 'get:settings', 'settings?', 'brew_log?', 'brew_log:get', 'tare', 'sub', 'stby?', 'peq?',
+                 'descale', 'descale:rinse')   # never start the pump alone: each phase waits for the brew switch
 ALLOWED_PREFIX = ('brew_log:ack', 'stby:', 'stbt:', 'pit:', 'srt:', 'bt:', 'devt:', 'steam:', 'pip:', 'bp:', 'spl:', 'sph:', 'spmin:', 'spmax:', 'stmax:', 'stm:', 'svt:', 'svr:', 'fhu:', 'pcal:', 'cal:', 'ptrig:', 'pitrig:', 'peq:')
 _SYNC = ('sync', 'get:settings', 'settings?')
 
