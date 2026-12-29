@@ -304,7 +304,7 @@ Commands that persist a setting return "updated" to the caller and are written t
 | `kuri:<n>` | throttle-setting mode: pump at `n` strokes per second without pressure control (1 to 50; 0 = normal) |
 | `klamp:<s>` / `klamp:stop` | throttle warm-up run, 10 to 120 s |
 | `pzero:`, `pvent` | vented pressure zero; one vent cycle |
-| `descale`, `descale:rinse` | citric acid descaling, or its two rinses only; before the acid a hot boiler cools to 55 °C (`DESCALE_COOL`); every phase waits for the brew switch to be turned off and on, and turning it off aborts. `ACID_LEFT` at boot and a blinking brew LED mean acid was left in the boiler: the brew switch, the power-up backflush, `tshot` and `kswp` are blocked (`BREW_BLOCKED`, `reason=acid`, `KSWP_REJ acid`) until `descale:rinse` has run to the end. Not yet run on the machine |
+| `descale`, `descale:rinse` | citric acid descaling, or its two rinses only; before the acid a hot boiler cools to 55 °C (`DESCALE_COOL`); every phase waits for the brew switch to be turned off and on, and turning it off aborts. `ACID_LEFT` at boot and a blinking brew LED mean acid was left in the boiler: the brew switch, the hot water switch, the power-up backflush, `tshot` and `kswp` are blocked (`BREW_BLOCKED`, `WATER_BLOCKED`, `reason=acid`, `KSWP_REJ acid`) until `descale:rinse` has run to the end. Not yet run on the machine |
 | `pcap:<ms>[:<bar>[:<phase_us>]]` / `pcap:stop` | raw 1 kHz pressure capture, 200 to 2500 ms, for mains-frequency analysis |
 | `psweep:<ms>:<bar>[:<n>[:<mult>]]`, `plen:<bar>[:<reps>]`, `pgap:<bar>[:<n>[:<spacing_ms>[:...]]]`, `pstep:<bar>[:<hold_ms>[:<tail_ms>]]` | mains-cycle skipping experiments |
 | `vkello:<bar>`, `vsweep:<reps>`, `mcal:<ms>` | mains-clock lock, phase sweep, mains calibration |

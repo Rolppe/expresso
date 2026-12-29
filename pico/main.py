@@ -284,6 +284,7 @@ async def local_program(brew_data):
     # ============================================================================
         
     _sw_brew_prev = SWITCH_BREW.value()
+    _sw_water_prev = SWITCH_WATER.value()
 
     while True:
 
@@ -294,6 +295,12 @@ async def local_program(brew_data):
             print('SW_BREW', _sw_brew)
             if _sw_brew and brew_data.acid_left:
                 print('BREW_BLOCKED acid_left: run descale:rinse')
+
+        _sw_water = SWITCH_WATER.value()
+        if _sw_water != _sw_water_prev:
+            _sw_water_prev = _sw_water
+            if _sw_water and brew_data.acid_left:
+                print('WATER_BLOCKED acid_left: run descale:rinse')
 
         # Get brew settings from brew_data object
         if brew_data.get_setting_changed():
@@ -326,8 +333,8 @@ async def local_program(brew_data):
         # RUN THERMOSTAT
         thermostat.run()
 
-        # Descaling acid left in the boiler: the brew LED blinks and no shot starts (brew switch, tshot, kswp)
-        # until the rinses are complete
+        # Descaling acid left in the boiler: the brew LED blinks and no shot (brew switch, tshot, kswp) or
+        # hot water starts until the rinses are complete
         if brew_data.acid_left:
             LED_SWITCH_BREW.value((_now // 1000) % 2)
         
@@ -513,8 +520,8 @@ async def local_program(brew_data):
         # HOT WATER MODE - LOCAL PROGRAM
         # ============================================================================
 
-        # If water switch is on
-        if SWITCH_WATER.value():
+        # If water switch is on (not with descaling acid in the boiler: it would go into the cup)
+        if SWITCH_WATER.value() and not brew_data.acid_left:
             await hot_water_run(brew_data, thermostat, utime, asyncio)
            
            

@@ -16,7 +16,7 @@ The repository also holds the host tools, the test suite, device logs, and the w
 - Runs shots as pre-infusion, brew and soft pressure release against a pressure target, or against a flow target when the drip-tray scale is present.
 - Weighs the drip tray with two load cells: weight, flow in g/s, first-drop detection, tray-full tracking, tare and calibration wizards.
 - Steam and hot-water modes from the machine's own switches; a backflush cleaning programme when the brew switch is on at power-up.
-- A descaling programme for citric acid (`descale`, `descale:rinse`): a hot boiler cools first, every phase starts from the brew switch, and if acid was left in the boiler the machine warns (`ACID_LEFT`, blinking brew LED) and does not brew or backflush until it is rinsed. Simulated only, not yet run on the machine.
+- A descaling programme for citric acid (`descale`, `descale:rinse`): a hot boiler cools first, every phase starts from the brew switch, and if acid was left in the boiler the machine warns (`ACID_LEFT`, blinking brew LED) and does not brew, backflush or give hot water until it is rinsed. Simulated only, not yet run on the machine.
 - Streams live telemetry (5 Hz) to a phone, accepts settings, and delivers a 10 Hz log of every shot to the app ([protocol](docs/PROTOCOL.md)).
 - Pressure-sensor calibration wizard, stored on the device.
 - Sends all console output and per-shot samples as UDP to a collector (`diagnet/keraaja.py`), which can publish to Home Assistant.

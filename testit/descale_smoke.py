@@ -117,7 +117,7 @@ def after_pulses(n, action):
     return user
 
 
-def branch_taken(src, call, acid, switch):
+def branch_taken(src, call, acid, switch, water=False):
     """Evaluates the real if/elif conditions of main.py that lead to the call `call`: would it run?"""
     chains = []
 
@@ -133,7 +133,7 @@ def branch_taken(src, call, acid, switch):
     walk(ast.parse(src), [])
     on, off = types.SimpleNamespace(value=lambda: 1), types.SimpleNamespace(value=lambda: 0)
     env = {'brew_data': types.SimpleNamespace(acid_left=acid, throttle_set=0), 'getattr': getattr,
-           'SWITCH_BREW': on if switch else off, 'SWITCH_WATER': off, 'SWITCH_STEAM': off,
+           'SWITCH_BREW': on if switch else off, 'SWITCH_WATER': on if water else off, 'SWITCH_STEAM': off,
            'test_shot_seconds': None if switch else 5, 'kswp_req': None if switch else (3, [1])}
     return [all(bool(eval(compile(ast.Expression(t), 'main.py', 'eval'), env)) == want for t, want in c)
             for c in chains]
@@ -263,6 +263,8 @@ def main():
           and branch_taken(src, 'run_shot', True, False) == [False, False])
     check('J4 kswp: vain ilman happoa', branch_taken(src, 'throttle_set_run', False, False) == [False, True]
           and branch_taken(src, 'throttle_set_run', True, False) == [False, False])
+    check('J5 kuumavesikytkin: vain ilman happoa', branch_taken(src, 'hot_water_run', False, False, True) == [True]
+          and branch_taken(src, 'hot_water_run', True, False, True) == [False])
 
     # F. commands
     bd = Rig(path, confirming).bd

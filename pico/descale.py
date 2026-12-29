@@ -12,7 +12,7 @@
 #
 # acid_left is kept in a file from the first acid pulse until the last rinse is complete, so an abort
 # or a power cut cannot hide that acid is still in the boiler; 'descale' then goes straight to rinsing. While it is
-# set, main.py prints ACID_LEFT at boot, blinks the brew LED and starts no backflush or shot.
+# set, main.py prints ACID_LEFT at boot, blinks the brew LED and starts no backflush, shot or hot water.
 #
 # NOT MEASURED ON THE MACHINE: pulse lengths, counts and the volume they take. The firmware cannot see
 # an empty tank here, so check on the first run that a phase uses less than one tank.
