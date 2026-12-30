@@ -225,6 +225,9 @@ EU_STALL_US = 10000          # EU_STALL-rivi, kun vuoro (y), jakson kasittely (k
                              # myos vaa'an 17 ms kierrokset olivat keruita). Vakiot alle rajan: kellon ikkuna (s) ~7 ms, jakso (k) ~5 ms
 EU_GC_MS = 300               # hallittu keruu nain usein: 300 ms x 500 kt/s jattaa ~150 kt varaa ennen automaattista.
                              # Ei gc.mem_free():lla: se kay keon lapi 7,3 ms (laite an, chk_max_us)
+EU_GC_RISE_MS = 150          # vaiheissa 1 ja 3 (nousu pitoon asti) tiheammin: nousun esto (EU_GC_RISE_FRAC, EB_GC_RISE_FRAC),
+                             # EU_GC_QUIET_MS, tauon odotus ja loppulahestymisen esto (gc_approach) ovat ~300 ms ilman keruuta, ja
+                             # 300 ms:n vali siihen paalle ylitti keon 0,5 s:n (esiuutto_smoke 14: 3/240 ajossa automaattinen, 19: 3/120)
 EU_GC_QUIET_MS = 160         # ei hallittua keruuta nain kauan katkaisusta (notkahdus ja toinen nousu; 17.12.2026 id=2: 63 ms)
 EU_GC_RUN_MARGIN_BAR = 1.0   # rele paalla (on_run) keruu ennen pitoa vain, kun p5 on vahintaan taman alle tavoitteen
 EU_GC_RISE_FRAC = 0.1        # vaiheessa 1 (rele paalla koko ajan) keruu vain, kun p5 < tama x tavoite: kaukana katkaisusta
@@ -1182,15 +1185,17 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # Vaiheissa 3-4 myos, kun rele on paalla ja seuraava jakso iskee (on_run, ks. vuoronvaraus EB_RATIO_MS:n alla)
                 # Ei kuitenkaan rampin loppulahestymisessa ennen pitoa: keruu 42 ms rele paalla ohittaa iskuja ja notkauttaa
                 # paineen (A+B shot 30 17.12.2026: t=12619 p5 8,69 -> 8,00, min 7,76; YLILYONTI-AB-LAITE-20261217.md)
-                # Esto koskee molempia haaroja (c1x ohitti sen, B-jono 17.12.2026)
-                gc_approach = stage_b and not ramp_done and p5 >= target - EU_GC_RUN_MARGIN_BAR
+                # Esto koskee molempia haaroja (c1x ohitti sen, B-jono 17.12.2026). Vain vaiheessa 3: pito voi alkaa ajetusta rampista
+                # ilman ramp_donea, ja silloin esto jatkui koko pidon (esiuutto_smoke 19: 11-12 automaattista keruuta)
+                gc_approach = phase == 3 and not ramp_done and p5 >= target - EU_GC_RUN_MARGIN_BAR
                 on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None
                 # c1x: releen tilaehdot pois, keruu aina riittavalla etumatkalla (ydin 1 kaantaa jonosta keruun ajan)
                 c1 = 0
                 # Ei hallittua keruuta katkaisusta EU_GC_QUIET_MS:n ajan (kun jalkinousu on auki): keruu 40 ms pysayttaa silmukan
                 # notkahduksen aikana (ylilyonti 17.12.2026, id=2 63 ms katkaisusta). Koko valille pitoon (~0,6 s) ei: keko
                 # tayttyisi ja automaattinen keruu osuisi (esiuutto_smoke 14, 19); 200 ms:lla ja ylempana smoke 10, 14, 15 kaatuu
-                if vv and utime.ticks_diff(t, gc_t) >= EU_GC_MS * 1000 and not (coast_open and utime.ticks_diff(t, cut_t) < EU_GC_QUIET_MS * 1000) and not gc_approach and \
+                gc_ms = EU_GC_RISE_MS if phase in (1, 3) and not c1x else EU_GC_MS
+                if vv and utime.ticks_diff(t, gc_t) >= gc_ms * 1000 and not (coast_open and utime.ticks_diff(t, cut_t) < EU_GC_QUIET_MS * 1000) and not gc_approach and \
                         ((c1x and utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_GC_LEAD_US) or
                          (not c1x and phase == 1 and p5 < target * EU_GC_RISE_FRAC) or
                          (not c1x and phase == 3 and cut_t is None and p5 < tgt_pre + EB_GC_RISE_FRAC * (target - tgt_pre)) or

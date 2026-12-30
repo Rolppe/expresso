@@ -1005,7 +1005,8 @@ def main():
     # 14 vuoronvaraus (EXPRESSO-ESIUUTTO-VUORONVARAUS, laite ah-am 26.9.2026): silmukka pysahtyi 13-28 ms 0,4-1,2 s valein,
     # ja kun rele oli paalla, tauko jai tekematta (late) ja pidon p5 nousi 3,2-3,6 bariin. Laite an (euv:0): syy on
     # automaattinen roskienkeruu. Uuttoasennon malli (tapaus 13), keruu (Gc) ja toisen tehtavan varaukset (0,8 % vuoroista,
-    # 13-28 ms), 8 siementa x 2 ajoa.
+    # 13-28 ms), 2 ajoa. vv=0: 8 siementa. vv=1: 48 siementa, koska piikki on suurin arvo kohinaisesta pidosta: 120 siemenella
+    # ka +0,59, sd 0,14 ja noin 20 % yli +0,7, joten 8 siemenen otos ylitti 33 %:n rajan sattumalta 5/30 ryhmassa.
     # vv=0 (euv:0) on vanha: rele paalla vuoron ja keruun ajan. vv=1: vuoro ja keruu vain releen ollessa pois.
     def run14(seed, carry, cf, vv):
         bd14 = BrewData(hold_s=6.0, phi_us=(3100.0 * seed) % 20000, delta=0.25, tau=0.8, delta_f=0.6, tau_f=0.08,
@@ -1033,7 +1034,7 @@ def main():
     r14 = {(vv, r): [] for vv in (0, 1) for r in (1, 2)}
     r14_len = [0]
     for vv in (0, 1):
-        for seed in range(140, 148):
+        for seed in range(140, 188 if vv else 148):
             carry, cf = (0.08, 7.73, 0.061, 4.55), None
             for r in (1, 2):
                 res, carry, cf = run14(seed + 50 * (r - 1), carry, cf, vv)
@@ -1046,7 +1047,7 @@ def main():
               'late %s, piikki ka %+.2f' % ([x['late'] for x in rs0], pk0))
         check('14 vuoronvaraus ajo %d: vv=1 ei myöhästyneitä taukoja eikä automaattista keruuta' % r,
               all(x['late'] == 0 and x['auto'] == 0 for x in rs1),
-              'late %s, auto %s, hallittu %s' % ([x['late'] for x in rs1], [x['auto'] for x in rs1], [x['gc'] for x in rs1]))
+              'late %s, auto %s, hallittu %s' % (sum(x['late'] for x in rs1), sum(x['auto'] for x in rs1), sorted({x['gc'] for x in rs1})))
         stat(check, '14 vuoronvaraus ajo %d: vv=1 pidon piikki (p5 max 1 s:sta) ≤ +0,7 bar' % r, [x['peak'] for x in rs1],
              0.7, share=NOISE_SHARE)
         stat(check, '14 vuoronvaraus ajo %d: vv=1 pidon p5 sd ≤ 0,3 bar' % r, [x['sd'] for x in rs1], 0.3, share=NOISE_SHARE)
