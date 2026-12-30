@@ -1496,6 +1496,23 @@ def main():
     check('24 c1x TS_END max_loop_ms = ytimen 0 pisin käsittelyviive (< 30 ms)', all(0 <= r[1] < 30 for r in r24g),
           str([r[1] for r in r24g]))
 
+    # Laitteen keko tayttyi 0,42-0,48 s:ssa (v4904-20261230-shot2): automaattinen keruu osui loppulahestymiseen, kun
+    # c1x:n keruuvali oli nousussa 300 ms ja releen tila esti keruun koko lahestymisen (V-3601)
+    r24h = []
+    gc_en = GC.enable
+    GC.enable = lambda: gc_en((0.42, 0.48), (31, 37))
+    try:
+        for st in ('25b', '26b'):
+            for seed in range(190, 190 + N8_NOISE):
+                bd = c1x_brew(brew_bd(st, seed, True))
+                txt, stamps = run_brew(bd, 16.0, bim=1, seed=seed, stall_hz=5.0, stall_ms=(13, 28), gc=True, iq_cost=10500)
+                t_end = next((t for t, l in stamps if l.startswith('EU_END ')), None)
+                r24h.append((st, seed, c1x_ok(txt)[0], None if t_end is None else sum(t >= t_end for t in bd.gc_auto_t)))
+    finally:
+        GC.enable = gc_en
+    check('24 c1x keko täynnä 0,42-0,48 s: ei automaattista keruuta vaiheissa 3-4, late = miss = nälkä = 0',
+          all(r[2] and r[3] == 0 for r in r24h), str([r for r in r24h if not (r[2] and r[3] == 0)]))
+
     bd = c1x_brew(brew_bd('25b', 220, False))
     txt, _ = run_brew(bd, 16.0, bim=1, seed=220)
     ages, ts = bd.heat_age, bd.temperature_sensor
