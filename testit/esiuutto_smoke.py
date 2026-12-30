@@ -305,6 +305,7 @@ class C1Exec(C1Model):
         self.cx = array('i', [0] * 21)
         self.cx_ok = array('i', [0])
         self.cx_wt = array('i', [0] * CL.CX_NE)
+        self.cx_xt = array('i', [0] * CL.CX_NE)
         self.cx_samp = array('i', [0] * (2 * CL.CX_NS))
         self.cx_ev = array('i', [0] * (2 * CL.CX_NE))
         self.cx_pin, self.c1_adc = None, None
@@ -352,6 +353,7 @@ class C1Exec(C1Model):
                 on = ev[i + 1]
                 if on and (self.cx_ok[0] == 0 or x[CL.CX_STARVE]): on = 0
                 self._pin(on)
+                self.cx_xt[r % ne] = tn
                 d = tn - ev[i]
                 if d > x[CL.CX_LMAX]:
                     x[CL.CX_LMAX], x[CL.CX_LIDX], x[CL.CX_LWR] = d, r, wt[r % ne] - ev[i]
@@ -1473,6 +1475,55 @@ def main():
         co[path] = bd.eb_coast_s
     check('24 c1x: opittu jälkinousu (eb_coast_s) sama kuin vanhalla polulla (±0,015 s)', abs(co[1] - co[0]) <= 0.015,
           'c1x %.3f, vanha %.3f' % (co[1], co[0]))
+
+    # Iskuloki (IS-rivi, V-3601): pidon jokainen jakso rivilla, tila sama kuin pinnin toteutuneet kaannokset (pin_log)
+    is_rec, is_f = [], F.Iskuajastin.isku_rivi
+
+    def is_spy(self, n, t_ms, p):
+        r = is_f(self, n, t_ms, p)
+        if r: is_rec.append((n, self.t, r))
+        return r
+
+    def pin_at(pl, t):
+        on = 0
+        for tp, s in pl:
+            if tp > t: break
+            on = s
+        return on
+
+    for noisy in (False, True):
+        del is_rec[:]
+        bd = c1x_brew(brew_bd('25b', 160, noisy))
+        F.Iskuajastin.isku_rivi = is_spy
+        try:
+            txt, stamps = run_brew(bd, 16.0, bim=1, seed=160, stall_hz=5.0 if noisy else 0.0)
+        finally:
+            F.Iskuajastin.isku_rivi = is_f
+        lab = '24 IS-rivi %s' % ('kohina' if noisy else 'kohinaton')
+        rows = [l for l in txt.splitlines() if l.startswith('IS ')]
+        pat = re.compile(r'IS \d+( [012],-?\d+,-?\d+,-?\d+,-?\d+){5} z=-?\d+$')
+        check('%s: rivejä koko pidosta, muoto oikea, ≤ 255 merkkiä' % lab, len(rows) >= 50 and
+              rows == [r for _, _, r in is_rec] and all(pat.match(l) and len(l) <= 255 for l in rows),
+              '%d riviä, pisin %d' % (len(rows), max([len(l) for l in rows] or [0])))
+        check('%s: eri jaksolla kuin EU-rivi' % lab, all(n % F.EU_LOG_SLOTS for n, _, _ in is_rec))
+        dt = [b[1] - a[1] for a, b in zip(is_rec, is_rec[1:])]
+        check('%s: rivit peräkkäin, jaksoja ei puutu' % lab, dt and all(abs(d - 100000) < 5000 for d in dt),
+              '%s-%s us' % (min(dt or [0]), max(dt or [0])))
+        pl, bad, cells = bd.temperature_sensor.pin_log, [], []
+        for _, t, r in is_rec:
+            for j, c in enumerate(r.split()[2:-1]):
+                c = [int(x) for x in c.split(',')]
+                te = t - (4 - j) * 20000
+                got = 1 if pin_at(pl, te + 5000) else (2 if pin_at(pl, te + 15000) else 0)
+                cells.append(c)
+                if got != c[0]: bad.append((te, c[0], got))
+        cnt = [sum(c[0] == k for c in cells) for k in (0, 1, 2)]
+        check('%s: tila = pinnin toteutuneet käännökset' % lab, cells and not bad and cnt[1] and cnt[0] + cnt[2],
+              'poisto %d, isku %d, 10 ms:n tauko %d, eri %d %s' % (cnt[0], cnt[1], cnt[2], len(bad), bad[:3]))
+        rng = [(min(c[k] for c in cells), max(c[k] for c in cells)) for k in (1, 2, 3, 4)] if cells else []
+        check('%s: etumatka > 0, myöhästymä ≤ CX_LATE_US, poikkeama alle puoli jaksoa, paine pidossa' % lab,
+              rng and 0 < rng[0][0] and rng[0][1] < 100000 and rng[1][1] <= CL.CX_LATE_US and
+              max(map(abs, rng[2])) < 10000 and 6000 < rng[3][0] and rng[3][1] < 10000, str(rng))
 
     r24 = []
     for seed in range(170, 170 + N8_NOISE):

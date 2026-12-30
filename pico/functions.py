@@ -207,6 +207,9 @@ EU_KP_TAIL = 0.4             # loppulahestyminen (ramppi tavoitteessa, pito ei a
 EU_KI_TAIL_X = 3.0           # P ja integraalin kerroin. Katkaisun ff:n virhe (vuodon tau 1,6 vs. EU_TAU_S 1,8
 EU_TAIL_HOLD_MS = 1000       # -> -0,04; nousunopeuden kohina sd ~0,05) korjautuu nain ennen pitoa eika sen aikana
 EU_LOG_SLOTS = 5             # EU-rivi joka 5. jakso (100 ms)
+IS_SLOTS = 5                 # IS-rivi (V-3601): uuton pidon (vaihe 4) jaksot, nain monta rivilla
+IS_PHASE = 3                 # IS-rivin 1. jakso, n_slot % IS_SLOTS: rivi valmistuu eri jaksolla kuin EU-rivi (0)
+IS_FMT = 'IS %d' + ' %d,%d,%d,%d,%d' * IS_SLOTS + ' z=%d'
 EU_AVG_N = 5                 # paatosten keskiarvo 5 jaksoa (100 ms); nousunopeus kahdesta perakkaisesta
 EU_HOLD_TOL_BAR = 0.1        # pito alkaa, kun ramppi on tavoitteessa ja p5 on tavoite +- tama
 EU_HOLD_WAIT_MS = 2000       # ylityksesta pito alkaa viimeistaan nain kauan asetusarvon tavoitteeseen paasysta: laitteella
@@ -412,7 +415,9 @@ class Iskuajastin:
         self.relay = False
         self.c1x = False
         self.pump_out = relay_pump       # c1x: None, ydin 1 kaantaa pinnin ja set_relay vain kirjaa tilan
-        self.cx = self.cx_ok = self.cx_ev = self.cx_wt = self.cx_sm = None
+        self.cx = self.cx_ok = self.cx_ev = self.cx_wt = self.cx_xt = self.cx_sm = None
+        self.is_v = [0] * (5 * IS_SLOTS + 2)     # IS-rivin arvot, sama lista koko ajan (ei roskaa jaksoissa)
+        self.is_on, self.is_i = False, 0
         self.cx_ne = self.cx_ns = self.i_sw = self.i_sr = self.i_late = self.i_starve = 0
         self.cq = []
         self.slot = self.slot1 = self.q_dl = self.ts = self.c1_seen = self.next_s = self.now = self.t = self.lag = 0
@@ -444,6 +449,7 @@ class Iskuajastin:
         u, clock, guard = self.u, self.clock, self.guard
         cx = self.cx = c1t.cx
         self.cx_ok, self.cx_ev, self.cx_wt, self.cx_sm = c1t.cx_ok, c1t.cx_ev, c1t.cx_wt, c1t.cx_samp
+        self.cx_xt = c1t.cx_xt
         self.cx_ne, self.cx_ns = CL.CX_NE, CL.CX_NS
         self.i_sw, self.i_sr, self.i_late, self.i_starve = CL.CX_SW, CL.CX_SR, CL.CX_LATE, CL.CX_STARVE
         # K4: CX_OK vain, jos vahti sallii pumpun (allow kaynnistaa myos 180 s:n ajorajan)
@@ -460,7 +466,8 @@ class Iskuajastin:
         self.slot1 = _c1x_next(u, clock, self.slot)
         for te in (self.slot, self.slot1):
             _cx_put(cx, self.cx_ev, self.cx_wt, self.cx_ne, u, te, 1)
-        self.cq = [[True, True, False], [True, True, False]]     # kohdittain [paalla, paalla ennen kohtaa, vaihe ok]
+        # kohdittain [paalla, paalla ennen kohtaa, vaihe ok, kohdan tapahtuman indeksi jonossa]
+        self.cq = [[True, True, False, cx[2] - 2], [True, True, False, cx[2] - 1]]
         self.q_dl = u.ticks_add(self.slot1, EU_GAP_US)
         self.c1_seen = u.ticks_us()
         self.c1x = True
@@ -602,7 +609,7 @@ class Iskuajastin:
             guard = self.guard
             if (pump_next or gap) and guard is not None and ('all' in guard.block or not guard.allow('pump')):
                 self.cx_ok[0] = 0
-            self.cq.append([pump_next, qe[0] or gap, False])
+            self.cq.append([pump_next, qe[0] or gap, False, cx[2] - 1])
             self.slot, self.slot1 = self.slot1, s2
             self.q_dl = u.ticks_add(s2, EU_GAP_US)
             return None
@@ -635,6 +642,39 @@ class Iskuajastin:
             nxt = u.ticks_add(nxt, round(clock.T))
         self.slot = nxt
         return None
+
+    def isku_rivi(self, n, t_ms, p):
+        """Iskuloki (V-3601): kohdan arvot kirjanpidon (book) jalkeen, joka IS_SLOTS:s jakso valmis rivi, muuten None.
+        IS t_ms, sitten jaksoittain vanhin ensin tila,etu,myoh,poik,p ja lopuksi kellon viimeisin z (us).
+        tila 1 = isku, 0 = poisto, 2 = poisto 10 ms:n tauolla. etu = pienin kirjoitusetumatka (us) ja myoh = suurin
+        kytkennan myohastyma (us) edellisen kohdan jalkeisista tapahtumista (myos tauon paluu), -1 = ei viela kytketty.
+        poik = kohdan tapahtuma-aika miinus kellon nykyinen reuna + EU_OFF_US (us). p = paine kohdassa (mbar)."""
+        if not self.c1x: return None
+        u, ne, ev, qe = self.u, self.cx_ne, self.cx_ev, self.qe
+        k, i0 = qe[3], self.is_i
+        self.is_i = k
+        j = (n - IS_PHASE) % IS_SLOTS
+        if j == 0: self.is_on = True
+        if not self.is_on: return None
+        i = k if k - i0 > 3 else i0 + 1          # 1. kohta: vain oma tapahtuma
+        te = ev[(k % ne) * 2]
+        etu, myoh = 1000000, -1
+        while i <= k:
+            m = i % ne
+            d = u.ticks_diff(ev[m * 2], self.cx_wt[m])
+            if d < etu: etu = d
+            if self.cx[3] > i:
+                d = u.ticks_diff(self.cx_xt[m], ev[m * 2])
+                if d > myoh: myoh = d
+            i += 1
+        v, a = self.is_v, 5 * j + 1
+        v[a] = 1 if qe[0] else (2 if self.cq[-1][1] else 0)
+        v[a + 1], v[a + 2] = etu, myoh
+        v[a + 3] = u.ticks_diff(te, u.ticks_add(self.clock.edge(u.ticks_add(te, -EU_OFF_US)), EU_OFF_US))
+        v[a + 4] = int(p * 1000)
+        if j < IS_SLOTS - 1: return None
+        v[0], v[-1] = t_ms, int(self.clock.last_z)
+        return IS_FMT % tuple(v)
 
     def quiet(self):
         """Vuoronvaraus (uuton vv=1, vaiheet 3-4): raskas tyo tai asyncio-vuoro vain, kun pysahdys ei siirra tauon alkua
@@ -1144,6 +1184,9 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     reason = r; break
                 sd_t = ia.sd_t
 
+                if phase == 4:
+                    r = ia.isku_rivi(n_slot, utime.ticks_diff(t, t0) // 1000, p)
+                    if r: out.append(r)
                 if n_slot % EU_LOG_SLOTS == 0:
                     w = brew_data.get_weight()
                     f = brew_data.get_flow()

@@ -205,6 +205,7 @@ class TsX:
         self.c1[1] = self.c1[9] = 1
         self.cx = array('i', [0] * 21)
         self.cx_wt = array('i', [0] * CL.CX_NE)
+        self.cx_xt = array('i', [0] * CL.CX_NE)
         self.cx_samp = array('i', [0] * (2 * CL.CX_NS))
         self.cx_ev = array('i', [0] * (2 * CL.CX_NE))
         self.cx_ok = array('i', [0])
@@ -296,6 +297,7 @@ def real_ts(ut_):
     t.c1_adc = None
     t.cx = array('i', [0] * 21)
     t.cx_wt = array('i', [0] * CL.CX_NE)
+    t.cx_xt = array('i', [0] * CL.CX_NE)
     t.cx_samp = array('i', [0] * (2 * CL.CX_NS))
     t.cx_ev = array('i', [0] * (2 * CL.CX_NE))
     t.cx_ok = array('i', [0])

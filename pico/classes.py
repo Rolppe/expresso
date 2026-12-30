@@ -2504,6 +2504,7 @@ class TemperatureSensor:
         self.c1_adc = None
         self.cx = array('i', [0] * 21)
         self.cx_wt = array('i', [0] * CX_NE)       # core 0's write time of each event slot
+        self.cx_xt = array('i', [0] * CX_NE)       # core 1's switch time of each event slot (IS line, V-3601)
         self.cx_samp = array('i', [0] * (2 * CX_NS))
         self.cx_ev = array('i', [0] * (2 * CX_NE))
         self.cx_ok = array('i', [0])  # CX_OK
@@ -2737,6 +2738,7 @@ class TemperatureSensor:
         sm = self.cx_samp
         ev = self.cx_ev
         wt = self.cx_wt
+        xt = self.cx_xt
         ok = self.cx_ok
         adc = self.c1_adc
         pin = None if x[CX_DRY] else self.cx_pin
@@ -2766,6 +2768,7 @@ class TemperatureSensor:
                             on = 0            # K4: CX_OK read just before the pin; starved stays off
                         if pin is not None:
                             pin.value(on)
+                        xt[r % CX_NE] = now
                         x[CX_PIN] = on
                         if d > x[CX_LMAX]:
                             x[CX_LMAX] = d
