@@ -6,7 +6,7 @@ Ajaa firmwaren `throttle_set_run`-korutiinin esiuutto_smoke.py:n virtuaaliajalla
 Pysahdykset kuten laitteella: automaattinen keruu 15-28 ms, hallittu keruu 15-28 ms ja toisen tehtavan varaukset.
 
 Paatarkistus (kuri6, kayttajan havainto "ylimaaraisia iskuja ja jatti valista"): lukituksen jalkeen mallin
-toteutuneet iskut ovat tasan kuvion mukaiset (25/s: jokainen vali 2 jaksoa; 24/s: 24 iskua / 50 jaksoa, ei vierekkaisia).
+toteutuneet iskut ovat tasan kuvion mukaiset (25/s ja 24/s: jokainen vali 2 jaksoa, V-3601).
 Ohjauskoe: sama ajo paatoksilla nollakohdassa Z (kuri2-5:n pahin vaihe) tuottaa virheita, eli testi erottaa vian.
 
 KSWP-UUTTOAJASTUS (15.12.2026): kuristin kayttaa uuton ajastusta (functions.Iskuajastin): paatos kellon reuna + EU_OFF_US ja
@@ -129,7 +129,7 @@ def main():
     check('3 ohjauskoe: vaara vaihe (Z) tuottaa vaaria iskuja, oikea ei', n_err_ok == 0 and n_err_bad > 5,
           'oikea=%d vaara=%d' % (n_err_ok, n_err_bad))
 
-    # 4. 24/s: 24 iskua jokaisessa 50 jakson ikkunassa, ei vierekkaisia iskuja
+    # 4. 24/s pyoristyy tasavaliin: joka 2. jakso, 25 iskua jokaisessa 50 jakson ikkunassa (V-3601)
     bd = Bd(rate=24, phi_us=3100.0)
     txt, t_call = run(bd, 12.0, seed=11, gc=False, stall_hz=0.0)
     lock_ms, st = locked_strokes(bd, txt, t_call)
@@ -137,8 +137,8 @@ def main():
     k = [0]
     for g in gaps: k.append(k[-1] + g)
     wins = [sum(1 for x in k if a <= x < a + 50) for a in range(0, k[-1] - 50, 7)] if k[-1] > 60 else []
-    check('4 24/s: valit vain 2 tai 3 jaksoa', bool(gaps) and set(gaps) <= {2, 3}, sorted(set(gaps)))
-    check('4 24/s: 24 iskua / 50 jaksoa', bool(wins) and min(wins) >= 23 and max(wins) <= 25,
+    check('4 24/s: jokainen vali 2 jaksoa', set(gaps) == {2}, sorted(set(gaps)))
+    check('4 24/s: 25 iskua / 50 jaksoa', bool(wins) and min(wins) == max(wins) == 25,
           (min(wins or [0]), max(wins or [0])))
 
     # 5. Ennen lukitusta taysi sykli: ensimmaiset iskut 1 jakson valein, ei kytkentoja

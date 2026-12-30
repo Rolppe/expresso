@@ -3578,7 +3578,12 @@ def _rl_stat(z):
 
 
 def _kuri_on(j, rate):
-    """Kuvio: kohta j (lukituksesta tai askeleen alusta) iskee, jos j*rate//50 kasvaa. Molemmat polut kayttavat tata."""
+    """Kuvio: iskeeko kohta j (lukituksesta tai askeleen alusta). Molemmat polut kayttavat tata.
+    Enintaan 25/s: isku tasan joka k:s jakso, k = 50/rate pyoristettyna (16 -> joka 3. = 16,7/s). 16/50 jaettuna jatti
+    kaksi 80 ms valia sekuntiin, ja kayttaja kuuli ne valista jaavina iskuina (30.12.2026, V-3601).
+    Yli 25/s tasavalia ei ole (k olisi 1 = taysi teho): iskut jaetaan 50 jaksolle."""
+    if 2 * rate <= KURI_CYCLES:
+        return (j + 1) % ((2 * KURI_CYCLES + rate) // (2 * rate)) == 0
     return (j + 1) * rate // KURI_CYCLES > j * rate // KURI_CYCLES
 
 

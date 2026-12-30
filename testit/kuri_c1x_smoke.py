@@ -5,7 +5,7 @@ VAATIMUS: TILAUS-O, TILAUS-L, TILAUS-I, TILAUS-RELEET-ALAS, TILAUS-AUTONOMIA
 
 throttle_set_run c1x:1: kuvion paatokset kirjoitetaan ytimen 1 jonoon etukateen, joten simulaattorin automaattinen keruu
 ja toisen tehtavan varaukset eivat myohasta iskuja (ytimen 0 keruuikkuna hylattiin, V3601-GC-TULOS.md).
-Tarkistaa kuvioilla 25/50, 24/50 ja 3/50: err 0, ytimen 1 myohastymat 0, iskumaara = kuvion mukainen, hallittu keruu
+Tarkistaa syklein 25, 24, 16 ja 3 (isku joka 2., 2., 3. ja 17. jakso): err 0, ytimen 1 myohastymat 0, iskumaara = kuvion mukainen, hallittu keruu
 tapahtuu vain etumatkalla >= EU_C1X_GC_LEAD_US; kswp-askeleet, vahti, ei ydinta 1 -> vanha polku, purku.
 
     python3 testit/kuri_c1x_smoke.py        RESULT: <n> failed, epanolla paluuarvo jos punaisia
@@ -19,6 +19,8 @@ import kuri_smoke as K   # noqa: E402
 import kswp_smoke as KS  # noqa: E402
 E, F, U, GC, CL = K.E, K.F, K.U, K.GC, K.E.CL
 CYC = K.CYC
+# Enintaan 25/s iskuvali on aina sama (V-3601: 16/50 jaettuna kuulosti valista jaavilta iskuilta). Kasin laskettu 50/rate.
+VALI = {25: 2, 24: 2, 16: 3, 3: 17}
 
 
 def c1x_bd(rate, **kw):
@@ -51,7 +53,7 @@ def main():
             fails.append(name)
 
     all_leads = []
-    for rate, seed, phi in ((25, 1, 7300.0), (24, 2, 3100.0), (3, 3, 11000.0), (25, 4, 2100.0)):
+    for rate, seed, phi in ((25, 1, 7300.0), (24, 2, 3100.0), (3, 3, 11000.0), (25, 4, 2100.0), (16, 5, 7300.0)):
         bd = c1x_bd(rate, phi_us=phi)
         leads = []
         orig = lead_probe(bd, leads)
@@ -87,18 +89,12 @@ def main():
             else:
                 cur.append(t)
         if len(cur) > 1: segs.append(cur)
-        # Iskumaara kuvion mukaan lukituksen jalkeen: N jaksoa x rate / 50 (+-1.5 per lukittu jakso)
-        miss = [(len(x), (((x[-1] - x[0]) / CYC) + 1) * rate / 50.0) for x in segs]
+        # Iskumaara kuvion mukaan lukituksen jalkeen: N jaksoa / iskuvali (+-1.5 per lukittu jakso)
+        miss = [(len(x), (((x[-1] - x[0]) / CYC) + 1) / VALI[rate]) for x in segs]
         check('%s iskumaara = kuvion mukainen' % tag, sum(n for n, _ in miss) > 10 and len(segs) <= unl + 1 and
               all(abs(n - w) <= 1.5 for n, w in miss), 'unl=%d jaksot %s' % (unl, ['%d/%.1f' % m for m in miss]))
         gaps = [g for x in segs for g in (round((b - a) / CYC) for a, b in zip(x, x[1:]))]
-        if rate == 25:
-            check('%s kaikki iskuvalit 2 jaksoa' % tag, set(gaps) == {2}, sorted(set(gaps)))
-        elif rate == 24:
-            check('%s valit vain 2 tai 3 jaksoa' % tag, set(gaps) <= {2, 3}, sorted(set(gaps)))
-        else:
-            # 3/50: j*3//50 kasvaa joka 17. tai 16. jakso
-            check('%s valit 16-17 jaksoa' % tag, bool(gaps) and set(gaps) <= {16, 17}, sorted(set(gaps)))
+        check('%s kaikki iskuvalit %d jaksoa' % (tag, VALI[rate]), set(gaps) == {VALI[rate]}, sorted(set(gaps)))
         check('%s hallittu keruu tapahtui, jokainen etumatkalla >= %d ms' % (tag, F.EU_C1X_GC_LEAD_US // 1000),
               len(leads) > 10 and min(leads) >= F.EU_C1X_GC_LEAD_US, 'n=%d min=%.1f ms' % (len(leads), min(leads or [0]) / 1000))
         check('%s releet ja ydin 1 pois, jono ei jaa paalle' % tag,
