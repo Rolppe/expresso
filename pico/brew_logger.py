@@ -82,6 +82,24 @@ class _Rows:
         """Free the reserved blocks no row reached."""
         del self._blocks[(self._n + ROWS_PER_BLOCK - 1) // ROWS_PER_BLOCK:]
 
+    def write_block(self, f, b):
+        """Write block b to a binary file. False when there is no such block (all rows written)."""
+        n = min(self._n - b * ROWS_PER_BLOCK, ROWS_PER_BLOCK)
+        if n <= 0:
+            return False
+        f.write(memoryview(self._blocks[b])[:n * ROW_INTS])
+        return True
+
+    def read_from(self, f, n):
+        """Fill an empty _Rows with n rows written by write_block. ValueError if the file is short."""
+        for b in range((n + ROWS_PER_BLOCK - 1) // ROWS_PER_BLOCK):
+            if b == len(self._blocks):
+                self._add_block()
+            k = min(n - self._n, ROWS_PER_BLOCK)
+            if f.readinto(memoryview(self._blocks[b])[:k * ROW_INTS]) != 4 * ROW_INTS * k:
+                raise ValueError('short file')
+            self._n += k
+
     def __len__(self):
         return self._n
 
