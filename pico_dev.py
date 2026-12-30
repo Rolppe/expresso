@@ -404,7 +404,9 @@ def capture(seconds, out_path=None, stop_marker=None, link=None):
     return tail
 
 
-WATCH_TRIGGER = re.compile(rb'(?m)^(PI|PI_[A-Z_]+|PB_[A-Z_]+|TS_[A-Z_]+|EU_START|EB_[A-Z0-9_]+) ?')
+WATCH_TRIGGER = re.compile(rb'(?m)^(PI|PI_[A-Z_]+|PB_[A-Z_]+|TS_[A-Z_]+|EU_START|EB_[A-Z0-9_]+|SW_BREW 1) ?')
+WATCH_SHOT = re.compile(rb'(?m)^(PI|PI_[A-Z_]+|PB|PB_[A-Z_]+|TS|TS_[A-Z_]+|EU_START|EB_[A-Z0-9_]+) ')
+WATCH_SWITCH_ONLY_S = 10   # SW_BREW 1 seen but no shot line within this: the switch reached the firmware, the shot did not start
 WATCH_STOP = (b'PB_END', b'TS_END', b'BREW_COMPLETE')
 WATCH_STOP_GRACE_S = 3   # EB_* summary lines may follow BREW_COMPLETE
 
@@ -443,8 +445,13 @@ def watch(wait_s, out_path=None, max_run_s=600):
         out.write(first)
         out.flush()
     tail = first[-4096:]
-    end = time.time() + max_run_s
+    t_trig = time.time()
+    sw_only = m.group(1).startswith(b'SW_BREW')
+    end = t_trig + max_run_s
     while time.time() < end:
+        if sw_only and time.time() - t_trig > WATCH_SWITCH_ONLY_S and not WATCH_SHOT.search(tail):
+            print('WATCH_NO_SHOT: SW_BREW 1 seen, no shot line in %d s (switch read ok, shot did not start)' % WATCH_SWITCH_ONLY_S)
+            break
         try:
             d = link.s.recv(65536)
         except socket.timeout:
