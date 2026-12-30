@@ -146,9 +146,9 @@ def main():
 
     # kswp-askeleet c1x:lla: KSWP_STEP-rivit, rate vaihtuu, reason=kswp_done
     bd = c1x_bd(0, phi_us=7300.0, delta=0.3)
-    txt, _ = KS.run_steps(bd, [(10, 3000), (25, 3000), (40, 3000)], seed=2)
+    txt, _ = KS.run_steps(bd, [(13, 3000), (25, 3000), (40, 3000)], seed=2)
     sl = KS.step_lines(txt)
-    check('kswp c1x: KSWP_STEP 10,25,40 ja kswp_done', [n for n, _ in sl] == [10, 25, 40] and
+    check('kswp c1x: KSWP_STEP 13,25,40 ja kswp_done', [n for n, _ in sl] == [13, 25, 40] and
           'KURI_END reason=kswp_done' in txt and K.E.field(txt, 'KURI_END', 'c1x') == '1',
           (sl, K.E.field(txt, 'KURI_END', 'reason')))
     gaps = [b - a for (_, a), (_, b) in zip(sl, sl[1:])]

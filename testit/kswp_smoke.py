@@ -75,9 +75,9 @@ def main():
 
     # 1. Kolme askelta 3 s: KSWP_STEP-rivit oikeassa jarjestyksessa, 3 s valein, kswp_done, releet pois.
     bd = K.Bd(rate=0, phi_us=7300.0, delta=0.3)
-    txt, t_call = run_steps(bd, [(10, 3000), (25, 3000), (40, 3000)], ceil=False)
+    txt, t_call = run_steps(bd, [(13, 3000), (25, 3000), (40, 3000)], ceil=False)
     sl = step_lines(txt)
-    check('1 KSWP_STEP-rivit 10,25,40', [n for n, _ in sl] == [10, 25, 40], sl)
+    check('1 KSWP_STEP-rivit 13,25,40', [n for n, _ in sl] == [13, 25, 40], sl)
     gaps = [b - a for (_, a), (_, b) in zip(sl, sl[1:])]
     check('1 askeleet ~3 s valein', len(gaps) == 2 and all(2900 <= g <= 3300 for g in gaps), gaps)
     check('1 reason=kswp_done', 'KURI_END reason=kswp_done' in txt, E.field(txt, 'KURI_END', 'reason'))
@@ -91,7 +91,7 @@ def main():
         xs = [t for t in st if a_ms + 300 <= t_ms(t) < b_ms - 100]
         return len(xs) / ((b_ms - 100 - a_ms - 300) / 1000.0) if len(sl) == 3 else 0
     r1, r2, r3 = (rate_in(sl[i][1], sl[i][1] + 3000) for i in range(3))
-    check('1 iskuja/s ~10, ~25, ~40', abs(r1 - 10) < 2 and abs(r2 - 25) < 2 and abs(r3 - 40) < 3, (r1, r2, r3))
+    check('1 iskuja/s ~12,5, ~25, ~40', abs(r1 - 12.5) < 1 and abs(r2 - 25) < 2 and abs(r3 - 40) < 3, (r1, r2, r3))
 
     # 2. kswp:stop kesken ajon
     bd = K.Bd(rate=0, phi_us=3100.0)
@@ -211,13 +211,13 @@ def main():
     F.EU_PHASE_LOSS_US = 1
     try:
         bd = K.Bd(rate=0, phi_us=7300.0)
-        txt, t_call = run_steps(bd, [(10, 4000)], stall_hz=0.0, gc=False)
+        txt, t_call = run_steps(bd, [(13, 4000)], stall_hz=0.0, gc=False)
     finally:
         F.EU_PHASE_LOSS_US = ol
     sl = step_lines(txt)
     unl = int(E.field(txt, 'KURI_END', 'unl') or 0)
     r = len([t for t in bd.plant.stroke_times if sl and sl[0][1] + 300 <= (t - t_call) / 1000.0 < sl[0][1] + 3900]) / 3.6
-    check('8 purku kswp:ssa: kuvio jatkuu (unl > 0, iskuja/s ~10, ei 50)', unl > 0 and abs(r - 10) < 2, (unl, r))
+    check('8 purku kswp:ssa: kuvio jatkuu (unl > 0, iskuja/s ~12,5, ei 50)', unl > 0 and abs(r - 12.5) < 1, (unl, r))
 
     # 9. Kattosaato (kayttaja 17.12.2026, MATRIISI.md M3b2): kuristin, jota vasten 25/s nostaisi paineen yli 11 barin
     # (tasapaino 25 x 0,5 x 3,0 = 37,5 bar). Ilman kattoa ylipainesuoja katkaisee; katolla ajo paattyy kswp_done.
@@ -237,7 +237,7 @@ def main():
     check('9 katolla: reason=kswp_done, raw_max < 11, ceil > 0', 'KURI_END reason=kswp_done' in txt and raw < 11.0 and ceil > 0,
           (E.field(txt, 'KURI_END', 'reason'), raw, ceil))
     bd = K.Bd(rate=0, phi_us=7300.0, delta=0.3)
-    txt, _ = run_steps(bd, [(10, 3000)], stall_hz=0.0, gc=False)
+    txt, _ = run_steps(bd, [(13, 3000)], stall_hz=0.0, gc=False)
     check('9 matala paine: ceil=0', E.field(txt, 'KURI_END', 'ceil') == '0', E.field(txt, 'KURI_END', 'ceil'))
 
     # 10. Iskupiikki (MATRIISI.md M1a: 50/s @ 9 bar, raw 11,04 kun jakson keskiarvo oli katon alla): malli sovitettu
@@ -256,6 +256,41 @@ def main():
     ceil = int(E.field(txt, 'KURI_END', 'ceil') or 0)
     check('10 iskupiikki 50/s, pcapmax 11: reason=kswp_done, raw_max < 11, ceil > 0', 'KURI_END reason=kswp_done' in txt and raw < 11.0 and ceil > 0,
           (E.field(txt, 'KURI_END', 'reason'), raw, ceil))
+
+    # 11. Oppi ensin, sitten harva (V-3601, laiteajo kswp:20:4 30.12.2026): askel alle KSWP_OPPI_N alkaa vasta, kun
+    # iskuviive on opittu; siihen asti tasavali 12,5/s. Molemmat polut (c1x = laitteen oletus).
+    def oppi_run(c1x, tau, steps, iq_max=None):
+        bd = K.Bd(rate=0, phi_us=7300.0, delta=0.3, tau=tau)
+        if c1x: bd.temperature_sensor, bd.eu_c1x = E.C1Exec(), 1
+        if iq_max is not None:    # vareily loppuu paineessa iq_max (laite: 5,8 bar)
+            pl = type(bd.plant)
+            bd.plant.__class__ = type('PlantIq', (pl,), {'ripple': property(
+                lambda s: 0.0 if s.p > iq_max else E.RIPPLE_AMP, lambda s, v: None)})
+        txt, t0 = run_steps(bd, steps, stall_hz=0.0, gc=False)
+        st = [(t - t0) / 1000.0 for t in bd.plant.stroke_times]
+        return txt, st, int(re.search(r' lagn=(\d+)', txt).group(1)), E.field(txt, 'KURI_END', 'reason'), bd
+
+    def tahti(st, a, b):
+        return len([t for t in st if a <= t < b]) / ((b - a) / 1000.0)
+    for c1x in (0, 1):
+        txt, st, lagn, why, bd = oppi_run(c1x, 2.4, [(4, 10000)])
+        sl = step_lines(txt)
+        t1 = sl[0][1] if sl else 0
+        check('11 c1x=%d: harva askel alkaa opin jalkeen, kswp_done' % c1x, len(sl) == 1 and lagn > 0 and why == 'kswp_done',
+              (sl, lagn, why))
+        r4 = tahti(st, t1 + 1000, t1 + 9000)
+        check('11 c1x=%d: harva askel ~4/s' % c1x, abs(r4 - 4) < 0.5, r4)
+        # 7 bar ei tayty 12,5/s:lla: oppia ei tule, ajo paattyy nimetylla syylla eika aja harvaa vapaalla kellolla
+        txt, st, lagn, why, bd = oppi_run(c1x, 1.5, [(4, 10000)])
+        check('11 c1x=%d: alle 7 bar -> kswp_nolag, ei askelta' % c1x, why == 'kswp_nolag' and lagn == 0 and not step_lines(txt),
+              (why, lagn, step_lines(txt)))
+        r12 = tahti(st, 5000, 14000)
+        check('11 c1x=%d: ennen oppia ~12,5/s' % c1x, abs(r12 - 12.5) < 1, r12)
+        check('11 c1x=%d: releet pois' % c1x, bd.pump.v == 0 and bd.solenoid.v == 0)
+        # Vareily loppuu 5,8 barissa ennen oppia (laiteajo 30.12.2026)
+        txt, st, lagn, why, bd = oppi_run(c1x, 1.5, [(4, 10000)], iq_max=4.5)
+        check('11 c1x=%d: vareily loppuu ennen oppia -> kswp_nolag tai kswp_nolock, ei askelta' % c1x,
+              why in ('kswp_nolag', 'kswp_nolock') and lagn == 0 and not step_lines(txt), (why, lagn, step_lines(txt)))
 
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0

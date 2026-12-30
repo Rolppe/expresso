@@ -406,6 +406,7 @@ class Iskuajastin:
         self.cq = []
         self.slot = self.slot1 = self.q_dl = self.ts = self.c1_seen = self.next_s = self.now = self.t = self.lag = 0
         self.smp = self.dead = self.stalled = self.stroked = self.skip_late = self.was_on = self.start = False
+        self.prev = self.gap = False
         self.cur = True
         self.qe = None
         self.pend_on = None
@@ -483,10 +484,13 @@ class Iskuajastin:
         """Paatoskohta: rele kaantyy edellisen paatoksen (pump_next) mukaan. Palauttaa reasonin ('starve', 'guard') tai None.
         Asettaa t, lag, cur, was_on, start, skip_late, stalled. start = iskun alku: tama kohta iskee, edellinen ei.
         (was_on on releen tila ennen kohtaa: lukittuna 10 ms tauko kaantaa releen paalle jo poistetussa kohdassa,
-        joten was_on ei erota iskun alkua, K7c.)"""
+        joten was_on ei erota iskun alkua, K7c.)
+        gap = isku heti yhden poistetun kohdan jalkeen 10 ms tauolla (kohta ennen poistoa iski). Pelkka was_on ei riita:
+        vanhalla polulla rele kaantyy paalle 10 ms ennen iskua myos pitkan tauon jalkeen, eika viivetta opittu (V-3601)."""
         u, clock = self.u, self.clock
         self.stalled = False
-        prev = self.cur
+        prev, prev2 = self.cur, self.prev
+        self.prev = prev
         if self.c1x:
             cx = self.cx
             self.t = self.slot
@@ -501,6 +505,7 @@ class Iskuajastin:
             self.qe = qe = self.cq.pop(0)
             self.cur, self.was_on, self.skip_late = qe[0], qe[1], False
             self.start = self.cur and not prev
+            self.gap = self.start and self.was_on and prev2
             if cx[self.i_late] != self.late_c1:
                 self.late += cx[self.i_late] - self.late_c1
                 self.late_c1 = cx[self.i_late]
@@ -514,6 +519,7 @@ class Iskuajastin:
         # jalkeen, jottei se viivasta tauon alkua vahdin ohi.
         self.cur, self.was_on = self.pump_next, self.relay
         self.start = self.cur and not prev
+        self.gap = self.start and self.was_on and prev2
         self.skip_late = not self.cur and self.was_on and lateness > EU_LATE_MAX_US
         if self.cur: self.set_relay(True)
         elif not self.skip_late: self.set_relay(False)
@@ -3543,6 +3549,8 @@ KURI_SKIP_US = 2000          # raskas tyo vain ajallaan olleen paatoksen jalkeen
 
 
 KSWP_NOLOCK_MS = 15000       # kswp: ei lukitusta tassa ajassa -> ajo paattyy (askelajastin alkaa vasta lukituksesta)
+KSWP_OPPI_N = 13             # V-3601: harvempi askel alkaa vasta, kun iskuviive on opittu; siihen asti kuvio kay talla tahdilla
+#                              (tasavali 12,5/s). 30.12.2026 kswp:20:4: vareily loppui 5,8 barissa ennen oppia (lagn=0), kello jai vapaaksi
 KSWP_CEIL_BAR = 8.5          # kswp: ei iskua, kun jakson raakahuippu >= tama (kayttaja 17.12.2026, MATRIISI.md M3b2: 9 barin
                              # kahvaa vasten 12/s nosti paineen 11,02 bariin -> overpressure; M1a: 50/s iskupiikki ylitti
                              # 9,5:n katon ennen pysahtymista -> 8,5). PCAP_OVER_BAR 11,0 alapuolella.
@@ -3587,15 +3595,19 @@ def _kuri_on(j, rate):
     return (j + 1) * rate // KURI_CYCLES > j * rate // KURI_CYCLES
 
 
-def _kuri_steps(steps, ks, start, phase_ok, utime):
+def _kuri_steps(steps, ks, start, phase_ok, lag_n, utime):
     """kswp-askelajastin (molemmat polut). ks = [rate, j, step_i, step_t0, step_end, KSWP_STEP-rivit]. Askelajastin alkaa
-    lukituksesta; uusi rate koskee ensimmaista viela kirjoittamatonta kohtaa (j nollataan). Palauttaa reasonin tai None."""
+    lukituksesta, ja jos jokin askel on harvempi kuin KSWP_OPPI_N, vasta kun iskuviive on opittu (lag_n > 0); siihen
+    asti ks[0] = KSWP_OPPI_N. Uusi rate koskee ensimmaista viela kirjoittamatonta kohtaa (j nollataan). Palauttaa reasonin tai None."""
     now_ms = utime.ticks_ms()
     if ks[3] is None:
-        if phase_ok:
+        oppi = not lag_n and min(s[0] for s in steps) < KSWP_OPPI_N
+        if phase_ok and not oppi:
             ks[3] = now_ms
         elif utime.ticks_diff(now_ms, start) > KSWP_NOLOCK_MS:
-            return 'kswp_nolock'
+            return 'kswp_nolag' if phase_ok else 'kswp_nolock'
+        elif oppi:
+            ks[0] = KSWP_OPPI_N
     if ks[3] is not None:
         el = utime.ticks_diff(now_ms, ks[3])
         while ks[2] < len(steps) and (ks[2] < 0 or el >= ks[4]):
@@ -3630,7 +3642,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     steps (kswp:<s>:<n1>,<n2>,..., pumppukayran matriisi): lista (rate, ms). Silloin ajo ei tarvitse nappia: switch_on on
     tosi kunnes kswp:stop. Askelajastin alkaa kellon lukituksesta (ennen sita taysi sykli), taajuus vaihtuu askeleen rajalla
     ja jokaisen askeleen alussa tulostuu KSWP_STEP n=<rate> t_ms=<ms ajon alusta>. Loppu: kswp_done / kswp_stop
-    (tai raja: overpressure, tray, devsafe, kswp_nolock). Ilman stepsia kaytos on entinen."""
+    (tai raja: overpressure, tray, devsafe, kswp_nolock, kswp_nolag). Ilman stepsia kaytos on entinen."""
     from verkkokello import Verkkokello
     import classes as CL      # ennen ytimen 1 viritysta: kylma tuonti viritetyn jonon aikana pysayttaisi ytimen 0
     pov = PcapOver()   # kahden nayttein saanto (VIAT-KORJAUS-2)
@@ -3651,7 +3663,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     ceil_bar = PCAP_OVER_BAR if steps is None else KSWP_CEIL_BAR
     ceil_n = 0                   # kattosaadon ohittamat iskut (ceil_bar); KURI_END ceil=
     rl_z, rl_t, rl_e, rl_b, rl_miss = [], None, 0, 0.0, 0   # viiveloki (RL_*): viiveet, avoin isku t_on, sen reuna, pohja
-    rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (rele paalla jo ennen kohtaa: 10 ms tauko, was_on)
+    rl_zg, rl_g = [], False      # V-3601: gap-iskut erikseen (10 ms tauko yhden poiston jalkeen, Iskuajastin.gap)
     rl_log, rl_lrn, rl_pg = False, 0, 0   # iskuoppi (vaihe 2): avoin isku lokiin, kellopaivitykset, paineportin hylkaykset
     rl_n = 0                     # kirjattuja iskuja koko ajossa (KURI_RLAG logn=); z + zg = niista viimeiset
     rl_d, rl_dg = 0, -1          # V-3601: viimeisin viive (us) ja gap (0/1) KURI-riville rz=/rg=; -1 = ei uutta edellisen rivin jalkeen
@@ -3831,12 +3843,13 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         e1_us = e
                     # Iskuoppi + viiveloki: kuvion iskun alku (rele paalle tassa kohdassa). Kello oppii jokaisesta
                     # kuvion iskusta (K7 vaihe 2); viiveloki vain kellon ollessa lukittu (sd < RL_SD_US).
-                    if rl_t is None and phase_ok and ia.start:
-                        rl_t, rl_e, rl_b, rl_g = t, clock.edge(t), 99.0, ia.was_on
+                    # Purkautunut kello, jolla on opittu viive, mittaa iskuja edelleen: muuten se ei voi palata, kun IQ on loppunut.
+                    if rl_t is None and (phase_ok or clock.lag_n) and ia.start:
+                        rl_t, rl_e, rl_b, rl_g = t, clock.edge(t), 99.0, ia.gap
                         rl_log = sd_t < RL_SD_US
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
                     if steps:
-                        r = _kuri_steps(steps, ks, start, phase_ok, utime)
+                        r = _kuri_steps(steps, ks, start, phase_ok, clock.lag_n, utime)
                         if not c1x:
                             for ln in ks[5]: print(ln)
                             del ks[5][:]

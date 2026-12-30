@@ -56,7 +56,7 @@ RISE_LAG_US = 18826
 R_ISKU_SD_US = 1735
 R_ISKU_GATE = 3     # |z| > 3 sd -> isku ei paivita kelloa (smoke 15.12.2026: muuten overpressure)
 # Kalibrointiportti (V-3601, 17.12.2026): RISE_LAG_US on mitattu vain tavallisista iskuista 9 barissa. Gap-iskun
-# (rele paalla jo ennen kohtaa) ja matalan paineen viive poikkeaa (09c37ee: gap-iskut 0,9-2,4 bar, z-harha +2,6 ms
+# (10 ms tauko yhden poiston jalkeen) ja matalan paineen viive poikkeaa (09c37ee: gap-iskut 0,9-2,4 bar, z-harha +2,6 ms
 # ajoi T:n 35 us/jakso yli). Isku paivittaa kelloa vain kalibroiduissa oloissa, kunnes viive(p) on mitattu.
 P_ISKU_MIN_BAR = 7.0
 # Iskuviiveen oppi (V-3601, 29.12.2026): viive riippuu linjasta (18,8 ms 15.12., 13,2 ms 29.12.), joten vakiolla
@@ -65,6 +65,9 @@ P_ISKU_MIN_BAR = 7.0
 # kaytossa vain, jos yhtaan iskua ei opittu. Ei iskumaaran alarajaa: 30.12.2026 opittiin 15 iskua, raja oli 16, ja
 # paluu vakioon siirsi kelloa 5-6 ms; yhdenkin iskun virhe (R_ISKU_SD_US) on pienempi kuin vakion.
 IQ_TUORE_US = 500000    # IQ ohjaa kelloa, kun viimeisesta hyvaksytysta ikkunasta on enintaan tama (~3 ikkunaa)
+# Viive opitaan vain, kun viimeinen IQ-ikkuna vahvisti kellon (|z| <= R_ISKU_SD_US, yhden iskun virhe). Tayden tehon
+# paineennousu vuotaa ikkunaan (amp 0,12-0,13) ja siirsi kelloa 7 ms; heti sen jalkeen opittu viive oli 3 ms vaarin
+# (kswp_smoke 11, 30.12.2026). IQ ohjaa kelloa silloinkin: isku ei paivita eika opeta.
 LAG_ALPHA = 1 / 64      # liukuvan keskiarvon paino, kun iskuja on yli 64 (viive seuraa painetta)
 
 _TAB_N = 256
@@ -86,6 +89,7 @@ class Verkkokello:
         self.amp_ref, self.gate_run, self.gated, self.rebased = None, 0, 0, 0
         self.p_ref, self.p_run, self.pgated = None, 0, 0
         self.iq_ok_t = None                 # viimeisen kelloa paivittaneen IQ-ikkunan hetki
+        self.iq_vahv = False                # vahvistiko viimeisin kelloa paivittanyt IQ-ikkuna kellon (viive saa oppia)
         self.lag, self.lag_n = float(RISE_LAG_US), 0
         self.hk_c, self.hk_s, self.hk_a = AMP_MIN / 2, 0.0, AMP_MIN / 2  # heikot ikkunat: liukuva I/Q-vektori ja amplitudi
 
@@ -246,6 +250,7 @@ class Verkkokello:
         z = utime.ticks_diff(t_rise, self.edge(t_on)) - self.lag
         z -= self.T * round(z / self.T)
         if not cal: return z, 3
+        if opi and not self.iq_vahv: return z, 3
         if opi:
             self.lag_n += 1
             self.lag += z * max(1 / self.lag_n, LAG_ALPHA)
@@ -280,6 +285,7 @@ class Verkkokello:
                 if r >= HEIKKO_R_MIN * self.hk_a and abs(z) <= R_ISKU_GATE * R_HEIKKO_SD_US:
                     self.update(t_mid, z, R_HEIKKO_SD_US * R_HEIKKO_SD_US)
                     self.iq_ok_t, self.last_g = t, 5
+                    self.iq_vahv = abs(z) <= R_ISKU_SD_US
             return None
         if not learn:
             return (z, amp, mean, -1)   # vain lokiin (nousu, TILAUS-G): ei portteja, ei paivitysta
@@ -288,4 +294,5 @@ class Verkkokello:
         if g == 0:
             self.update(t_mid, z)
             self.iq_ok_t = t
+            self.iq_vahv = abs(z) <= R_ISKU_SD_US
         return (z, amp, mean, g)
