@@ -164,7 +164,7 @@ EU_PHASE_LOSS_US = 8000      # kurin lukitus purkautuu vasta, kun 2,5 sd >= tama
 EU_LATE_MAX_US = 300         # = VSWEEP_LATE_MAX_US
 EU_MIN_SLOT_US = 15000       # paatoskohtien vali vahintaan (kellon korjaus ei tuplaa paatosta)
 EU_YIELD_US = 3000           # asyncio-vuoro vain, kun seuraavaan tapahtumaan on tata enemman
-EU_CUT_MARGIN_BAR = 0.3      # ennustettu huippu jaa nain paljon tavoitteen alle
+EU_CUT_MARGIN_BAR = 1.0      # ennustettu huippu jaa nain paljon tavoitteen alle: pyoristyksen (EU_ROUND_BAR) alkuun
 EU_COAST_S0 = 0.3            # jalkinousun oletus (s), varovainen: ensimmainen ajo katkaisee matalalta
                              # (pumpun ja anturin viive 60-80 ms + hydrauliikka), seuraavat oppivat
 EU_COAST_MIN, EU_COAST_MAX = 0.03, 0.6
@@ -177,6 +177,8 @@ EU_COAST_MIN_MS = 100        # ja vahintaan nain kauan (viive 40 ms + iskun nous
 EU_RATE_MIN = 0.5            # bar/s: hitaammasta noususta ei opita jalkinousua
 EU_RATE_FAST = 8.0           # bar/s: tata nopeampi nousu ei ole huuhtelu (katkaisun huuhtelusaanto, ks. vaihe 1)
 EU_RAMP_BAR_PER_S = 2.0      # sama loppunoston ramppi kuin pre_infusion
+EU_ROUND_BAR = 1.0           # TILAUS-PYORISTYS (kayttaja 30.12.2026): rampin viimeinen 1 bar hidastuu tasaisesti nollaan
+EU_ROUND_S = 1.0             # tassa ajassa, seka esiuutossa etta uutossa (_eu_ramp)
 EU_RAMP_FF_MAX = 0.5         # rampin oman myotakytkennan yläraja (duty)
 EU_GAS_ABS = 1.0             # bar: ilmanpaine, absoluuttinen = mitattu + tama
 EU_GAS_EXP = 2.0             # rampin vahvistus G_katkaisu x ((abs sp) / (abs katkaisu))^tama; 0 = ei kaasujoustoa
@@ -215,6 +217,7 @@ EU_HOLD_TOL_BAR = 0.1        # pito alkaa, kun ramppi on tavoitteessa ja p5 on t
 EU_HOLD_WAIT_MS = 2000       # ylityksesta pito alkaa viimeistaan nain kauan asetusarvon tavoitteeseen paasysta: laitteella
                              # ylitys 0,6-1,2 bar purkautui kaistalle 0,4-0,8 s:ssa (ao-as), tau_obs 14 s:lla ~2 s
 EU_INT_BAND_BAR = 0.3        # ennen pitoa integraali kertyy vain, kun |virhe| < tama
+EU_INT_RISE_S = 1.0          # eika silloin, kun nousu itse sulkee vajeen tassa ajassa (0 < virhe < nousunopeus x tama)
 EU_INT_DT_MAX = 0.035       # integraali ei paivity, kun jakson dt ylittaa taman (GC-tauon jakso; 21.12.2026)
 EU_OVER_MS = 1000            # yliampuma = huippu nousussa ja pidon ensimmaisen sekunnin; sen jalkeen on
                              # pidon heittelya (hold_sd). Sama ikkuna kuin esiuutto_analyysi.py
@@ -334,7 +337,7 @@ async def _c1x_start(brew_data, utime, asyncio, relay, sensor):
 # ajossa). Isku 8 barissa 0,34-0,93 bar, p/vuoto 8 barissa 0,18-1,8 s, tarve 8 barissa 0,26-1,01; vanha saadin mallissa
 # toistaa laitteen TS-pidon keskipaineen (rms 0,19 bar, 7 ajoa) ja ~1 barin pudotukset (min 6,1-6,6).
 EB_LEAK_N = 0.8              # vuodon eksponentti: ensiarvion kerroin (uuttopaine / esiuuttopaine)^tama, kunnes eb_x opittu
-EB_CUT_MARGIN_BAR = 0.3      # sama kuin EU_CUT_MARGIN_BAR
+EB_CUT_MARGIN_BAR = 1.0      # sama kuin EU_CUT_MARGIN_BAR
 EB_COAST_S0 = 0.2            # jalkinousun oletus: nousu 2,5 -> 8 on aina nopea (TS-rivit 7-21 bar/s), sama kuin EU_COAST_FAST_S0
 EB_RAMP_BAR_PER_S = 4.0      # loppunoston ramppi kuten vaiheessa 2, mutta 4 bar/s: vuoto 8 barissa on nopea (p/vuoto 0,2-1,8 s),
                              # joten nousu jaksaa rampin. Malli (4 kuristintilaa, 6 siementa, kohina): katkaisusta pitoon
@@ -1059,18 +1062,16 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         # Paine ehti tavoitteeseen ennen ramppia (jalkinousu): ramppi on tehty, eika paine putoa sen
                         # huipusta rampille (laite ao-as 27.9.2026). Vasta jalkinousun ikkunan jalkeen: sen nopea osa
                         # (uuttoasento, purku 0,08 s) nostaa p5:n hetkeksi tavoitteeseen, ja pito alkoi transientista
-                        # Ylilyonti 17.12.2026: toisella nousulla (notkahdus katkaisun jalkeen) p5:n ~100 ms viive ohitti
-                        # iskut, jotka ovat jo matkalla: tavoite tarkistetaan ennustetusta paineesta (_eu_after_rise),
-                        # nousunopeudesta rampin oma nousu (ramp_r) vahennettuna: se on jo myotakytkennan rajassa (lead); ilman vahennysta
-                        # esiuuton 2,5 barin ramppi paattyi ennen aikojaan (esiuutto_smoke 8, 9: katkaisusta pitoon 1,2-1,3 s)
-                        if not ramp_done and not coast_open and \
-                                (_eu_after_rise(p5, rate - ramp_r, coast_c, dly) if rate > 0.0 else p5) >= target - EU_HOLD_TOL_BAR:
+                        # Mitatusta p5:sta, ei ennusteesta (_eu_after_rise): ennuste paatti rampin kesken pyoristyksen (EU_ROUND_BAR,
+                        # V-3601 30.12.2026). Matkalla olevat iskut hoitaa rampin hidastuva loppu
+                        sp, ramp_v = _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6)
+                        if not ramp_done and not coast_open and p5 >= target - EU_HOLD_TOL_BAR:
                             ramp_done = True
                             if stage_b and bh_w0 is not None:
                                 w_rd = _bh_tray(brew_data, utime)
                                 if w_rd is not None: pc[3] = w_rd - bh_w0
                             out.append('%s_RAMP_DONE t_ms=%d p=%.2f sp=%.2f' % (tag, utime.ticks_diff(t, t0) // 1000, p5, sp))
-                        sp = target if ramp_done else ramp_base + ramp_r * utime.ticks_diff(t, ramp_t) / 1e6
+                        if ramp_done: sp = target
                         if sp >= target:
                             sp = target
                             if sp_t is None: sp_t = t
@@ -1135,20 +1136,23 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         if p5 >= sp + EU_ABOVE_BAR: ramp_above = True
                         gx = ((EU_GAS_ABS + sp) / (EU_GAS_ABS + p_cut)) ** EU_GAS_EXP if ramp_above and sp > p_cut else 1.0
                         if g_cut > 0.0: kd_r = min(EU_KD, EU_KD_G / (g_cut * gx))
-                        if p5 < sp and (_eu_after_rise(p5, rate - ramp_r, coast_c, dly) if rate > 0.0 else p5) < target - ramp_r * EU_RAMP_LEAD_S:
-                            uff += ramp_ff / gx
+                        if p5 < sp and (_eu_after_rise(p5, rate - ramp_v, coast_c, dly) if rate > 0.0 else p5) < target - ramp_v * EU_RAMP_LEAD_S:
+                            uff += ramp_ff / gx * ramp_v / ramp_r
                     if (hold_t is None and sp >= target) or \
                             (hold_t is not None and utime.ticks_diff(t, hold_t) < EU_TAIL_HOLD_MS * 1000):
                         kp, ki_x = kp_t, ki_t
                     # D: virheen derivaatta = rampin nopeus - paineen nousunopeus (rate: 5 jakson keskiarvojen erotus,
                     # sama kuin katkaisussa). Rampilla sita seuraava paine antaa nollan.
-                    dterm = (kd_r if hold_t is None else kd_h) * ((ramp_r if hold_t is None and sp < target else 0.0) - rate)
+                    dterm = (kd_r if hold_t is None else kd_h) * ((ramp_v if hold_t is None and sp < target else 0.0) - rate)
                     u = uff + kp * e + EU_KI * integ + dterm
                     # Integraali vain pidossa, rampin paatyttya tai lahella asetusarvoa: rampin viive kasasi sen
                     # c-ajossa (1,1 bar vajetta 0,5 s) ja se purkautui yliampumana 3,6 bariin. Rampin paatyttya
                     # kaista ei rajaa: liian pienella ff:lla P-termi jatti paineen ~0,8 bar tavoitteen alle,
                     # integraali ei kertynyt, pito ei alkanut eika ajo paattynyt (esiuutto_smoke 26.9.2026)
-                    if dt <= EU_INT_DT_MAX and (hold_t is not None or sp >= target or abs(e) < EU_INT_BAND_BAR) and \
+                    # Pyoristetty loppu (EU_ROUND_BAR) seuraa ramppia ~0,1 bar jaljessa: vaje ei ole pidon tarvetta, ja siita
+                    # kertynyt integraali nosti pidon yli tavoitteen, joten nousun jo sulkema vaje ei kerry (EU_INT_RISE_S)
+                    if dt <= EU_INT_DT_MAX and \
+                            (hold_t is not None or ((sp >= target or abs(e) < EU_INT_BAND_BAR) and not 0.0 < e < rate * EU_INT_RISE_S)) and \
                             (-1.0 < u < 1.0 or (u >= 1.0 and e < 0) or (u <= -1.0 and e > 0)):
                         integ = integ + e * dt * ki_x
                         # Hidas osa (ff + integraali) on pidon tarve eika voi olla negatiivinen: -1...1-delta-sigman kanssa
@@ -1246,11 +1250,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # paineen (A+B shot 30 17.12.2026: t=12619 p5 8,69 -> 8,00, min 7,76; YLILYONTI-AB-LAITE-20261217.md)
                 # Esto koskee molempia haaroja (c1x ohitti sen, B-jono 17.12.2026). Vain vaiheessa 3: pito voi alkaa ajetusta rampista
                 # ilman ramp_donea, ja silloin esto jatkui koko pidon (esiuutto_smoke 19: 11-12 automaattista keruuta)
-                # Ylaraja: keruu sallitaan EU_GC_APPROACH_MS:n jalkeen (V-3601, laite 30.12.2026); vanhassa haarassa vain, kun
-                # rele on pois eika iskua ole jonossa. c1x:lla releen tila ei rajaa: ydin 1 kaantaa jonosta, ja etumatka tarkistetaan alla
+                # Ylaraja: keruu sallitaan EU_GC_APPROACH_MS:n jalkeen (V-3601, laite 30.12.2026) kummankin haaran omilla ehdoilla
+                # alla. Pyoristetty loppu (EU_ROUND_S) kestaa 1 s: ilman ylarajaa keko tayttyi siina (esiuutto_smoke 19)
                 gc_approach = phase == 3 and not ramp_done and p5 >= target - EU_GC_RUN_MARGIN_BAR and \
-                    (utime.ticks_diff(t, gc_t) < EU_GC_APPROACH_MS * 1000 or
-                     (not c1x and (ia.relay or ia.pump_next or ia.pend_on is not None)))
+                    utime.ticks_diff(t, gc_t) < EU_GC_APPROACH_MS * 1000
                 on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None
                 # c1x: releen tilaehdot pois, keruu aina riittavalla etumatkalla (ydin 1 kaantaa jonosta keruun ajan)
                 c1 = 0
@@ -1432,6 +1435,22 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                                                    cx[CL.CX_LWR], ia.lag_max, cyc_min, ia.fill_n))
         return (b_slots, ia.lag_max // 1000)
     return (b_slots, b_gap)
+
+
+def _eu_ramp(base, r, target, s):
+    """Loppunoston asetusarvo ja sen nousunopeus, kun rampin alusta (paine base) on s sekuntia: suora r bar/s, ja viimeinen
+    EU_ROUND_BAR paraabelina, jonka nopeus laskee nollaan EU_ROUND_S:ssa. Kaanteen sisalta alkava ramppi jatkaa samaa kayraa."""
+    import math
+    left = target - base
+    if left <= 0.0: return target, 0.0
+    if left > EU_ROUND_BAR:
+        s1 = (left - EU_ROUND_BAR) / r
+        if s < s1: return base + r * s, r
+        x = 1.0 - (s - s1) / EU_ROUND_S
+    else:
+        x = math.sqrt(left / EU_ROUND_BAR) - s / EU_ROUND_S
+    if x <= 0.0: return target, 0.0
+    return target - EU_ROUND_BAR * x * x, 2.0 * EU_ROUND_BAR / EU_ROUND_S * x
 
 
 def _eu_after_rise(p5, rate, coast, dly):
