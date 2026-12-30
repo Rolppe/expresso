@@ -636,6 +636,12 @@ class Iskuajastin:
         if self.pend_on is not None: return False
         return not (self.relay or self.pump_next) or (self.relay and self.pump_next)
 
+    def gap_next(self):
+        """c1x: seuraava kohta voi kirjoittaa 10 ms:n tauon paluun (jonon viimeinen kohta pois, sita edellinen paalla).
+        Paluu on 10 ms ennen seuraavaa kohtaa, joten keruu juuri ennen sita myohastyttaa kirjoituksen (V-3601, late=1)."""
+        qe = self.cq[-1]
+        return qe[1] and not qe[0]
+
     def sample_due(self, now):
         """Onko anturin/renkaan nayte kasiteltavissa omalla ajallaan (c1x: ei, jos se kuuluu jo seuraavaan kohtaan)."""
         if self.c1x:
@@ -1202,7 +1208,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # tayttyisi ja automaattinen keruu osuisi (esiuutto_smoke 14, 19); 200 ms:lla ja ylempana smoke 10, 14, 15 kaatuu
                 gc_ms = EU_GC_RISE_MS if phase in (1, 3) else EU_GC_MS
                 if vv and utime.ticks_diff(t, gc_t) >= gc_ms * 1000 and not (coast_open and utime.ticks_diff(t, cut_t) < EU_GC_QUIET_MS * 1000) and not gc_approach and \
-                        ((c1x and utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_GC_LEAD_US) or
+                        ((c1x and utime.ticks_diff(ia.q_dl, utime.ticks_us()) >= EU_C1X_GC_LEAD_US and not ia.gap_next()) or
                          (not c1x and phase == 1 and p5 < target * EU_GC_RISE_FRAC) or
                          (not c1x and phase == 3 and cut_t is None and p5 < tgt_pre + EB_GC_RISE_FRAC * (target - tgt_pre)) or
                          (not c1x and ds and (on_run or not (ia.relay or ia.pump_next or ia.pend_on is not None)))):

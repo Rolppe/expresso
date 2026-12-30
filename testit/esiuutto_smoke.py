@@ -1513,6 +1513,35 @@ def main():
     check('24 c1x keko täynnä 0,42-0,48 s: ei automaattista keruuta vaiheissa 3-4, late = miss = nälkä = 0',
           all(r[2] and r[3] == 0 for r in r24h), str([r for r in r24h if not (r[2] and r[3] == 0)]))
 
+    # Laitteella (v3601-20261230-20ec7fa-shot1) keruu ennen 10 ms:n tauon paluuta jatti ytimen 0 kirjoituksen myohaan:
+    # lwr = lmax = 3,96 ms. Mallissa keruun jalkeinen naytteiden purku ja paatos maksavat (0,25 ms/nayte, 4 ms/kohta)
+    r24i = []
+    ij = F.Iskuajastin
+    ij_s, ij_f = ij.sample, ij.fire
+
+    def slow_sample(self, *a):
+        U.us += 250
+        return ij_s(self, *a)
+
+    def slow_fire(self, *a):
+        U.us += 4000
+        return ij_f(self, *a)
+
+    ij.sample, ij.fire = slow_sample, slow_fire
+    GC.enable = lambda: gc_en((0.42, 0.48), (31, 37))
+    try:
+        for st in ('25b', '26b'):
+            for seed in range(500, 503):
+                bd = c1x_brew(brew_bd(st, seed, True))
+                txt, stamps = run_brew(bd, 16.0, bim=1, seed=seed, stall_hz=5.0, stall_ms=(4, 12), gc=True, iq_cost=10500)
+                ok, v = c1x_ok(txt)
+                r24i.append((st, seed, ok, v.get('late'), len(bd.gc_auto_t)))
+    finally:
+        ij.sample, ij.fire = ij_s, ij_f
+        GC.enable = gc_en
+    check('24 c1x hidas ydin 0: keruu ei myöhästytä 10 ms tauon paluuta, late = miss = nälkä = 0',
+          all(r[2] and r[4] == 0 for r in r24i), str([r for r in r24i if not (r[2] and r[4] == 0)]))
+
     bd = c1x_brew(brew_bd('25b', 220, False))
     txt, _ = run_brew(bd, 16.0, bim=1, seed=220)
     ages, ts = bd.heat_age, bd.temperature_sensor
