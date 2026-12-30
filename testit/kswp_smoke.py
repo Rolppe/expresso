@@ -302,7 +302,7 @@ def main():
     for c1x in (0, 1):
         for rate, odotus in ((4, False), (25, True)):
             saadut = []
-            def vakoilu(self, t, learn=True, heikko=True):
+            def vakoilu(self, t, learn=True, heikko=False):
                 saadut.append(heikko)
                 return orig(self, t, learn, heikko)
             VK.iq_close = vakoilu

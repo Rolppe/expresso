@@ -27,7 +27,7 @@ def aja(d, iq_s, s=40, bar=8.5, seed=1, bar_s=0, heikko=None):
         c.iq_add(t, bar + a * math.cos(2 * math.pi * (t - vk.LAG_US) / T) + rnd.gauss(0, koh))
         if a == 0 and heikko is None: c.iq_abort()
         elif c.iq_ready(t):
-            c.iq_close(t); c.iq_start(t)
+            c.iq_close(t, heikko=c.lag_ok()); c.iq_start(t)   # kuten kswp
         if t >= seur:
             on = c.edge(t); seur += 58800
             g.append(c.isku(on, int(round(on / T) * T + viive(t / 1e6) + rnd.gauss(0, 1700)), bar if t >= bar_s * 1e6 else 6.0)[1])

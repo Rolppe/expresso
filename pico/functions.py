@@ -927,7 +927,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     ramp_done = ramp_above = False
                     sp, integ, d, ramp_ff, g_cut, kd, kd_h = target, 0.0, 1.0, 0.0, 0.0, EU_KD, EU_KD
                     ia.reset_stage()
-                    windows = win_low = learned = 0
+                    windows = win_low = learned = 0; clock.heikot_reset()
                     p_max, rise_max, h_s, h_ss, h_n, duty_avg = 0.0, 0.0, 0.0, 0.0, 0, ff
                     dh_s, dh_n, l_s0, l_r0 = 0.0, 0, None, 0
                     stall_n = gc_n = gc_max = k_max = s_max = y_max = 0
@@ -1239,10 +1239,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         # Vaiheet 3-4: ikkuna opettaa taydella painolla, kun sen keskipaine nousi edellisesta alle EB_CLK_RATE bar/s
                         # (ks. EB_CLK_RATE: nousunopeuden viiveharha). Taysi nousu opettaa hajonnalla EB_CLK_NOUSU_SD_US (gate=6).
                         lrn = ia.clk_slow(tq)
-                    res = clock.iq_close(tq, learn=lrn, nousu_sd=EB_CLK_NOUSU_SD_US if stage_b else None)
+                    res = clock.iq_close(tq, learn=lrn, heikko=True, nousu_sd=EB_CLK_NOUSU_SD_US if stage_b else None)
                     clock.iq_start(tq)
                     if res is None:
-                        win_low += 1          # amplitudi alle AMP_MIN: harvat iskut, ei kellopaivitysta
+                        win_low += 1          # amplitudi alle AMP_MIN: kellopaivitys vain heikon ikkunan porteista (clock.heikot)
                     else:
                         z, amp, p_bar, g = res; windows += 1
                         if g == 0: learned += 1
@@ -1364,10 +1364,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     await asyncio.sleep_ms(EU_PRINT_GAP_MS)
     if learned:
         brew_data.mains_T_us = clock.T      # kuri-kuvion jakso (TILAUS-M): viimeisin opittu verkkojakso
-    print('EB_END2 windows=%d win_low=%d learned=%d T_us=%.3f hz=%.4f sd_us=%.0f eb_ff=%.2f eb_x=%.2f eb_g=%.2f eb_tau=%.2f coast_s=%.3f need=%.3f u_mean=%.2f kd=%.3f' % (
+    print('EB_END2 windows=%d win_low=%d learned=%d T_us=%.3f hz=%.4f sd_us=%.0f eb_ff=%.2f eb_x=%.2f eb_g=%.2f eb_tau=%.2f coast_s=%.3f need=%.3f u_mean=%.2f kd=%.3f %s' % (
         windows, win_low, learned, clock.T, 1e6 / clock.T, clock.sd_us(now), getattr(brew_data, 'eb_ff', 0.0),
         getattr(brew_data, 'eb_x', 0.0), getattr(brew_data, 'eb_g', 0.0), getattr(brew_data, 'eb_tau', 0.0), coast_c, need,
-        u_mean, kd))
+        u_mean, kd, clock.heikot()))
     await asyncio.sleep_ms(EU_PRINT_GAP_MS)
     if c1x:
         ia.late_max = cx[CL.CX_LMAX]
@@ -1428,9 +1428,9 @@ def _eu_end(brew_data, clock, now, reason, target, hold_t, l_s0, l_r0, strokes, 
         reason, p_max, rise_max - target, h_n, mean, sd, strokes, removed, skips10, skips20, late, miss)
     if learned:
         brew_data.mains_T_us = clock.T      # kuri-kuvion jakso (TILAUS-M): viimeisin opittu verkkojakso
-    l2 = 'EU_END2 windows=%d win_low=%d learned=%d T_us=%.3f hz=%.4f sd_us=%.0f learned_ff_pre=%.2f coast_s=%.3f coast_f=%.3f tau_obs=%.2f u_mean=%.2f kd=%.3f' % (
+    l2 = 'EU_END2 windows=%d win_low=%d learned=%d T_us=%.3f hz=%.4f sd_us=%.0f learned_ff_pre=%.2f coast_s=%.3f coast_f=%.3f tau_obs=%.2f u_mean=%.2f kd=%.3f %s' % (
         windows, win_low, learned, clock.T, 1e6 / clock.T, clock.sd_us(now), brew_data.learned_ff_pre, coast_s, coast_f,
-        tau_obs, u_mean, kd)
+        tau_obs, u_mean, kd, clock.heikot())
     return l1, l2, ok
 
 
@@ -3733,7 +3733,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                 # Kellon oppiminen kuten uutossa: lukituksen jalkeen vain hitaassa paineen nousussa (clk_slow);
                 # ennen lukitusta aina (taysi nousu nollasta ei muuten koskaan lukittuisi)
                 lrn = ia.clk_slow(tc)
-                res = clock.iq_close(tc, learn=lrn or not phase_ok, heikko=ks[0] >= KSWP_OPPI_N)
+                res = clock.iq_close(tc, learn=lrn or not phase_ok, heikko=ks[0] >= KSWP_OPPI_N and clock.lag_ok())
                 clock.iq_start(utime.ticks_us() if tst is None else tst)
                 jmax_note(0, ta)
                 if res is not None:

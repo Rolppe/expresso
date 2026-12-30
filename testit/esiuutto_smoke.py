@@ -17,6 +17,7 @@ nouse -> pumppu ei katko).
 import asyncio
 import io
 import math
+import multiprocessing
 import os
 import random
 import re
@@ -101,7 +102,7 @@ IQ_CLOSE_US = [0]    # kellon ikkunan sulun hinta virtuaaliaikana; tapaus 14: la
 
 
 def _iq_close_cost(close):
-    def wrapped(self, t, learn=True, heikko=True, **kw):
+    def wrapped(self, t, learn=True, heikko=False, **kw):
         U.us += IQ_CLOSE_US[0]
         return close(self, t, learn, heikko, **kw)
     return wrapped
@@ -575,6 +576,11 @@ N8_PHASE = 6            # kohinattomat vaiheet
 N8_NOISE = 8            # kohinaiset siemenet
 
 
+def dev10(seed):
+    """Tapaus 10: pidon poikkeama, kun edellisen ajon opitut arvot ovat kaytossa."""
+    return run9_dev(seed + 50, run9_dev(seed, None)[1])[0]
+
+
 def kappa8(p):
     return (M8['c0'] + 1.0 / (1.0 + p) ** 2) / (M8['c0'] + 1.0 / 3.5 ** 2)
 
@@ -887,11 +893,9 @@ def main():
     # 10 pidon alun ylitys kohinasta (EXPRESSO-ESIUUTTO-ALKU): laite 26.9. g/h, kuristin lahes kiinni (tarve ~0,05,
     # tau_obs ~9 s), edellisen pidon tieto (ff = tarve). Jaksokohina 0,25 ja pysahdykset 0,8 %. Nollaan rajattu duty
     # tasasuuntasi kohinan lisaiskuiksi: vanha koodi 2 s keskiarvo +0,16 (max +0,39) 24 siemenella, laite g +0,11.
-    devs = []
-    for seed in range(100, 108):
-        _, c = run9_dev(seed, None)
-        dev, _ = run9_dev(seed + 50, c)
-        devs.append(dev)
+    # 32 siementa: yhden ajon hajonta on 0,044, joten 8 siemenen keskiarvo heilui 0,016 eli koko marginaalin (V-3601).
+    with multiprocessing.get_context('fork').Pool(min(8, os.cpu_count() or 1)) as pool:
+        devs = pool.map(dev10, range(100, 132), 1)
     mean10 = sum(devs) / len(devs)
     check('10 kiinni + kohina, edellisen tieto: pidon 2 s keskiarvo ka ≤ +0,06, max ≤ +0,2',
           mean10 <= 0.06 and max(devs) <= 0.2, 'ka %+.3f, max %+.2f' % (mean10, max(devs)))
@@ -1165,9 +1169,9 @@ def main():
     # alle, kello on vapaa vaiheessa 2 ja lukittuu vasta vaiheen 3 hitaista ikkunoista (EB_CLK_RATE). Ilman niita
     # (EB_CLK_RATE -inf: vaiheet 3-4 eivat opeta, kuten vanha learn=(phase == 2)) tarkistus kaatuu.
     def clock18(rate):
-        # rate < 0: suljetaan myos nousun oppi (EB_CLK_NOUSU_SD_US), muuten kello lukittuu siita
-        keep, keep_sd, F.EB_CLK_RATE = F.EB_CLK_RATE, F.EB_CLK_NOUSU_SD_US, rate
-        if rate < 0: F.EB_CLK_NOUSU_SD_US = None
+        # rate < 0: suljetaan myos nousun oppi (EB_CLK_NOUSU_SD_US) ja heikot ikkunat (HEIKKO_R_MIN), muuten kello lukittuu niista
+        keep, keep_sd, keep_r, F.EB_CLK_RATE = F.EB_CLK_RATE, F.EB_CLK_NOUSU_SD_US, verkkokello.HEIKKO_R_MIN, rate
+        if rate < 0: F.EB_CLK_NOUSU_SD_US, verkkokello.HEIKKO_R_MIN = None, 9.0
         rs = []
         try:
             for seed, noisy in [(x, False) for x in range(160, 160 + N8_PHASE)] + [(x, True) for x in range(260, 260 + N8_NOISE)]:
@@ -1175,7 +1179,7 @@ def main():
                 txt, stamps = run_brew(bd, 16.0, bim=1, seed=seed, stall_hz=5.0 if noisy else 0.0)
                 rs.append(brew_metrics(bd, txt, stamps, 1))
         finally:
-            F.EB_CLK_RATE, F.EB_CLK_NOUSU_SD_US = keep, keep_sd
+            F.EB_CLK_RATE, F.EB_CLK_NOUSU_SD_US, verkkokello.HEIKKO_R_MIN = keep, keep_sd, keep_r
         return rs
     for st in ('25b', '26b'):
         rs = [m for noisy in (False, True) for m in t16[(st, noisy, 1)]]

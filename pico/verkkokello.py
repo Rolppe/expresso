@@ -90,6 +90,7 @@ class Verkkokello:
         self.lag, self.lag_n = float(LAG0_US), 0    # viive ja suotimen hyvaksymien iskujen maara
         self.C = [0.0, 0.0, 0.0, float(LAG0_SD_US) ** 2]
         self.hk_c, self.hk_s, self.hk_a = AMP_MIN / 2, 0.0, AMP_MIN / 2  # heikot ikkunat: liukuva I/Q-vektori ja amplitudi
+        self.heikot_reset()
 
     def _m(self, t):
         return (utime.ticks_diff(t, self.ref) - self.frac) / self.T
@@ -279,9 +280,18 @@ class Verkkokello:
         self.lag_n += 1
         return z, 0
 
-    def iq_close(self, t, learn=True, heikko=True, nousu_sd=None):
+    def heikot_reset(self):
+        self.hk_n, self.hk_ok, self.hk_as, self.hk_rs = 0, 0, 0.0, 0.0
+
+    def heikot(self):
+        """Loppurivin kentat: kelloon paasseet/kaikki heikot ikkunat, niiden keskiamplitudi (bar) ja suuntakeskittyman keskiarvo."""
+        n = self.hk_n or 1
+        return 'hk=%d/%d hk_amp=%.3f hk_r=%.2f' % (self.hk_ok, self.hk_n, self.hk_as / n, self.hk_rs / n)
+
+    def iq_close(self, t, learn=True, heikko=False, nousu_sd=None):
         # nousu_sd: learn=False-ikkuna (nopea nousu) paivittaa kellon talla hajonnalla (us) ilman portteja (gate=6)
-        # heikko=False: alle AMP_MIN ikkuna ei paivita kelloa (harva kuvio, V-3601: iskuja on liian vahan korjaamaan sen virhetta)
+        # heikko=True: myos alle AMP_MIN ikkuna saa paivittaa kelloa (suuntakeskittyma ja poikkeamaportti). Kutsuja paattaa:
+        # uutto aina, iskuilla ohjattu kswp vasta, kun viive tunnetaan ja iskuja on tarpeeksi (V-3601)
         n = self.iq_n
         if n == 0: return None
         mean = self.iq_sum / n
@@ -297,15 +307,16 @@ class Verkkokello:
         half = utime.ticks_diff(t, self.iq_t0) // 2
         t_mid = utime.ticks_add(self.iq_t0, half)
         if amp < AMP_MIN:
-            if learn and heikko and self.lag_ok():
+            if learn and heikko:
                 f = 2 * math.pi * z / self.iq_T
                 self.hk_c += HEIKKO_ALPHA * (amp * math.cos(f) - self.hk_c)
                 self.hk_s += HEIKKO_ALPHA * (amp * math.sin(f) - self.hk_s)
                 self.hk_a += HEIKKO_ALPHA * (amp - self.hk_a)
                 r = math.sqrt(self.hk_c * self.hk_c + self.hk_s * self.hk_s)
+                self.hk_n += 1; self.hk_as += amp; self.hk_rs += r / self.hk_a if self.hk_a else 0.0
                 if r >= HEIKKO_R_MIN * self.hk_a and abs(z) <= R_ISKU_GATE * R_HEIKKO_SD_US:
                     self.update(t_mid, z, R_HEIKKO_SD_US * R_HEIKKO_SD_US)
-                    self.last_g = 5
+                    self.last_g = 5; self.hk_ok += 1
             return None
         if not learn:
             if nousu_sd is None: return (z, amp, mean, -1)   # vain lokiin (nousu, TILAUS-G): ei portteja, ei paivitysta
