@@ -61,8 +61,8 @@
   },
   {
     "name": "/functions.py",
-    "sha256": "9c480b185210683344b856c84e838a8568c24746703eb6a0a1acd71c03c2181e",
-    "size": 258247
+    "sha256": "60c684be8b8fc194de03266e36c443daff007c17044607615542d31179daf1fb",
+    "size": 258065
   },
   {
     "name": "/lib/adafruit_max31865.py",
@@ -126,8 +126,8 @@
   },
   {
     "name": "/verkkokello.py",
-    "sha256": "b4bcee40b3016cfa2f1a09d9de71b120068ed16d1873f46243a4e9bcdf6820c4",
-    "size": 16698
+    "sha256": "cc40e214bb5bcdc742c3058157d95358629161a198c3c7466c2a608cba9bf385",
+    "size": 16503
   },
   {
     "name": "/water_tank.py",
