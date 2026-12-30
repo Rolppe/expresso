@@ -51,9 +51,9 @@ P_ISKU_MIN_BAR = 7.0
 # Iskuviiveen oppi (V-3601, 29.12.2026): viive riippuu linjasta (18,8 ms 15.12., 13,2 ms 29.12.), joten vakiolla
 # iskuoppi siirsi kelloa 5,6 ms, kun IQ-ikkunat loppuivat. Niin kauan kuin IQ-ikkunoita hyvaksytaan, isku ei paivita
 # kelloa vaan opettaa viiveen IQ-kelloa vasten; IQ:n loputtua iskuoppi kayttaa opittua viivetta. RISE_LAG_US on
-# kaytossa vain, jos IQ loppui ennen LAG_N_MIN iskua.
+# kaytossa vain, jos yhtaan iskua ei opittu. Ei iskumaaran alarajaa: 30.12.2026 opittiin 15 iskua, raja oli 16, ja
+# paluu vakioon siirsi kelloa 5-6 ms; yhdenkin iskun virhe (R_ISKU_SD_US) on pienempi kuin vakion.
 IQ_TUORE_US = 500000    # IQ ohjaa kelloa, kun viimeisesta hyvaksytysta ikkunasta on enintaan tama (~3 ikkunaa)
-LAG_N_MIN = 16          # iskuja; keskiarvon virhe R_ISKU_SD_US / 4 = noin 0,4 ms
 LAG_ALPHA = 1 / 64      # liukuvan keskiarvon paino, kun iskuja on yli 64 (viive seuraa painetta)
 
 _TAB_N = 256
@@ -224,15 +224,14 @@ class Verkkokello:
 
     def isku(self, t_on, t_rise, p, gap=False):
         """Kuvion iskusta: z = (t_rise - viive) - edge(t_on) modulo T (puoliaalto: yksi aktiivinen nollakohta
-        jaksossa). viive = opittu self.lag, tai RISE_LAG_US ennen LAG_N_MIN iskua. Kun IQ ohjaa kelloa, isku vain
+        jaksossa). viive = self.lag: opittu, tai RISE_LAG_US ennen ensimmaista oppia. Kun IQ ohjaa kelloa, isku vain
         opettaa viiveen. Muuten paineportti kuten IQ-ikkunalla (amplitudiportti ei: IQ-amp 9 barissa = kohina) ja
         poikkeamaportti: |z| > R_ISKU_GATE sd ei paivita (nousun tunnistus vareilysta heiluttaisi kelloa).
         Palauttaa (z, g), g 0 = paivitti, 1 = poikkeamaportti hylkasi, 2 = paineportti hylkasi, 3 = kalibroinnin
         ulkopuolella (gap-isku tai p < P_ISKU_MIN_BAR; ei koske paineportin viitetta), 4 = opetti viiveen."""
         cal = not gap and p >= P_ISKU_MIN_BAR
         opi = cal and self.iq_ok_t is not None and utime.ticks_diff(t_on, self.iq_ok_t) <= IQ_TUORE_US
-        lag = self.lag if opi or self.lag_n >= LAG_N_MIN else RISE_LAG_US
-        z = utime.ticks_diff(t_rise, self.edge(t_on)) - lag
+        z = utime.ticks_diff(t_rise, self.edge(t_on)) - self.lag
         z -= self.T * round(z / self.T)
         if not cal: return z, 3
         if opi:

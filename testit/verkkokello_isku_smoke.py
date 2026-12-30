@@ -15,9 +15,9 @@ def ok(nimi, ehto, lisa=''):
     print('%s %s %s' % ('OK  ' if ehto else 'FAIL', nimi, lisa))
 
 
-def aja(d, iq_s, s=40, bar=8.5, seed=1):
+def aja(d, iq_s, s=40, bar=8.5, seed=1, bar_s=0):
     """d = todellinen viive (us), iq_s = IQ-ikkunoiden loppuhetki. IQ kulkee oikeaa reittia iq_start/add/close.
-    Palauttaa kellon ja vaihevirheet (s, us) verkon reunaan nahden."""
+    bar_s = hetki, jolloin iskujen paine nousee yli P_ISKU_MIN_BAR:n. Palauttaa kellon ja vaihevirheet (s, us) verkon reunaan nahden."""
     rnd = random.Random(seed); c = vk.Verkkokello(0); err, g = [], []
     c.iq_start(0); seur = 500000
     for t in range(0, int(s * 1e6), 1000):
@@ -27,7 +27,7 @@ def aja(d, iq_s, s=40, bar=8.5, seed=1):
             c.iq_close(t); c.iq_start(t)
         if t >= seur:
             on = c.edge(t); seur += 58800
-            g.append(c.isku(on, int(round(on / T) * T + d + rnd.gauss(0, 1700)), bar)[1])
+            g.append(c.isku(on, int(round(on / T) * T + d + rnd.gauss(0, 1700)), bar if t >= bar_s * 1e6 else 6.0)[1])
             e = c.edge(t); err.append((t / 1e6, e - round(e / T) * T))
     return c, err, g
 
@@ -44,9 +44,17 @@ for d in (13200, 18826):
     ok('viive %d: opittu viive' % d, abs(getattr(c, 'lag', vk.RISE_LAG_US) - d) < 800, '%.0f' % getattr(c, 'lag', 0))
     ok('viive %d: opettaa IQ:n aikana, paivittaa sen jalkeen' % d, g[100] == 4 and g[-50:].count(0) > 45)
 
-# IQ loppuu ennen kuin iskuja on LAG_N_MIN: vakio kaytossa, kuten ennen
-c, err, g = aja(18826, 0.6)
-ok('IQ loppuu heti: vakioviive', getattr(c, 'lag_n', 0) < getattr(vk, 'LAG_N_MIN', 1) and abs(ka(err, 25, 40)) < 1500, 'lag_n=%d %.0f us' % (getattr(c, 'lag_n', 0), ka(err, 25, 40)))
+# IQ ei ala lainkaan: ei oppia, vakio kaytossa
+c, err, g = aja(18826, 0)
+ok('ei IQ:ta: vakioviive', c.lag_n == 0 and c.lag == vk.RISE_LAG_US, 'lag_n=%d' % c.lag_n)
+
+# Laiteajo 30.12.2026 klo 11.30: IQ loppui 9,9 s, 7 bar ylittyi juuri ennen, 15 iskua opittiin. Myos lyhyempi oppi.
+for bar_s in (9.6, 9.9, 10.2):
+    p = []
+    for seed in range(1, 9):
+        c, err, g = aja(13200, 9.9, seed=seed, bar_s=bar_s)
+        p.append(abs(ka(err, 25, 40) - ka(err, 5, 9)))
+    ok('vahan oppia (viimeisin lag_n=%d): siirtyma alle 2,5 ms' % c.lag_n, 0 < c.lag_n < 16 and max(p) < 2500, 'suurin %.0f us' % max(p))
 # Kalibrointiportti: alle P_ISKU_MIN_BAR ja gap-isku eivat opeta eivatka paivita
 c, err, g = aja(13200, 15, s=5, bar=5.0)
 ok('5 bar: ei oppia', set(g) == {3} and getattr(c, 'lag_n', 0) == 0)
