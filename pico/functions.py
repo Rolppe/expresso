@@ -1514,9 +1514,10 @@ async def run_shot(brew_data, utime, asyncio, pump_ratio_calculator, keep_runnin
         th = getattr(brew_data, 'get_pre_infusion_trigger_threshold', lambda: None)()
         arm_drop(threshold=th, blanking_ms=1800)
         getattr(scale, 'seed_on_pump_start', lambda: None)()
-    # Uuttoloki (EXPRESSO-UUTTOLOKI): vain kytkimen uutto (PB), ei testiuutto. Naytteet ottaa BLE-tehtava
+    # Uuttoloki (EXPRESSO-UUTTOLOKI): kytkimen uutto (PB); testiuutto (TS) vain, kun tshotlog:1. Naytteet ottaa BLE-tehtava
     # (brew_logger.brew_log_service), joten uuttosilmukoiden ajoitus ei muutu.
-    brew_log = getattr(brew_data, 'brew_logger', None) if label == 'PB' else None
+    log_shot = label == 'PB' or (label == 'TS' and getattr(brew_data, 'test_shot_log', False))
+    brew_log = getattr(brew_data, 'brew_logger', None) if log_shot else None
     if brew_log is not None:
         brew_log.start(start_time, brew_data.get_weight(), scale.scale_meta() if scale is not None else None)
     try:

@@ -545,6 +545,17 @@ except Exception as e:
     check('TS shot runs', False, repr(e))
 bd = shot_brew_data()
 try:
+    commands.handle_command(bd, 'tshotlog:1')
+    out = shot(bd, 'TS', 20)
+    pl = bd.pending_brew_log
+    check('TS test shot with tshotlog:1: pending log like PB', pl is not None and 190 <= pl['n_samples'] <= 212
+          and 'BREW_LOG start' in out, 'n=%s' % (pl and pl['n_samples']))
+    commands.handle_command(bd, 'tshotlog:0')
+    check('tshotlog:0 turns test-shot logs off', bd.test_shot_log is False)
+except Exception as e:
+    check('TS shot with tshotlog:1 runs', False, repr(e))
+bd = shot_brew_data()
+try:
     out = shot(bd, 'PB', 8)
     check('PB shot 8 s: discarded as too short', bd.pending_brew_log is None and 'BREW_LOG discard' in out)
 except Exception as e:

@@ -436,6 +436,12 @@ def handle_command(brew_data, command):
             except Exception:
                 pass
 
+    elif command.startswith('tshotlog:'):
+        # tshotlog:1 = test shots (tshot) keep a brew log like the brew switch does, for testing the log queue
+        # (V-4904). Default 0, RAM only: ordinary test shots must not open log forms on the phone.
+        brew_data.test_shot_log = command.split(':', 1)[1].strip() == '1'
+        print('TSHOTLOG %d' % brew_data.test_shot_log)
+
     elif command.startswith('kswp:'):
         # Frequency sweep without the brew switch: kswp:<step s 3-30>:<n1>,<n2>,... (1-8 rates 1-50) | kswp:stop
         arg = command.split(':', 1)[1]

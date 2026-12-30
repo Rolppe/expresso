@@ -202,6 +202,7 @@ class BrewData:
         # Remote test shot (tshot:<s>) and development safe state (dev:safe)
         self.test_shot_request  = None      # seconds, queued by a command
         self.test_shot_abort    = False
+        self.test_shot_log      = False     # tshotlog:1 = test shots keep a brew log too (RAM only, V-4904)
         self.kswp_request       = None      # (step_s, [rates]) queued by kswp:<s>:<n1>,<n2>,...
         self.kswp_abort         = False
         self.dev_safe           = False
