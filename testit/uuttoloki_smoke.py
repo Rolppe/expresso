@@ -8,7 +8,7 @@ no live packet inside a multipack, resend after a reconnect, ack mid-flight) and
 (PB) leaves a pending log, a test shot (TS) does not. The app's reassembly is modelled from the August
 firmware's contract: pieces are joined until a newline closes the frame. Exit 0 = RESULT: 0 failed.
 """
-import sys, os, types, json, asyncio as _aio, io, contextlib, importlib.util
+import sys, os, types, json, asyncio as _aio, io, contextlib, importlib.util, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.join(HERE, '..', 'pico')
@@ -74,6 +74,7 @@ def advance(dt_s):
 spec = importlib.util.spec_from_file_location('preset', os.path.join(FW, 'preset.py'))
 preset = importlib.util.module_from_spec(spec); spec.loader.exec_module(preset); sys.modules['preset'] = preset
 import brew_logger as BL
+import brew_store as BS
 import commands, functions, classes
 import bluetooth_handler as bh
 
@@ -93,18 +94,38 @@ class FakeScale:
         return {'scale': 2175.0, 'trim_b': 1.05, 'sense': 1, 'off_a': 669877.7, 'off_b': 58314.4}
 
 
-def brew_data():
-    bd = types.SimpleNamespace()
+def wire_log(bd, path=None):
+    """Logger, store and queue as main.py wires them. The same path again = a reboot."""
+    with contextlib.redirect_stdout(io.StringIO()):
+        store = BS.BrewStore(path or tempfile.mkdtemp())
     bd.pending_brew_log = None; bd.brew_log_send_requested = False; bd.brew_log_tx_reset = False
+    bd.brew_log_acked = None
+    bd.brew_queue = BS.BrewQueue(store, utime)
+    bd.brew_logger = BL.BrewSessionLogger(utime, store.max_id())
+
+
+def settle_rest(bd, seconds=5):
+    """Pump off and the BLE task running: the queue writes, acks and loads."""
+    pins[11] = 0
+    hook = lambda: BL.brew_log_service(bd, utime)
+    hooks.append(hook)
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        advance(seconds)
+    hooks.remove(hook)
+    return o.getvalue()
+
+
+def brew_data(path=None):
+    bd = types.SimpleNamespace()
     bd.settings_requested = False; bd.command_known = True
     bd.RELAY_PUMP, bd.RELAY_SOLENOID, bd.RELAY_HEATER = Relay(11), Relay(12), Relay(13)
     bd.boiler_temperature = 93.4; bd.pressure = 0.0; bd.flow = None; bd.weight = 250.0; bd.mode = 'IDLE'
     bd.standby = False
-    bd.tray_scale = FakeScale(); bd.brew_logger = BL.BrewSessionLogger(utime)
+    bd.tray_scale = FakeScale(); wire_log(bd, path)
     return bd
 
 
-def record(bd, seconds, modes=(('pre-infusion main', 0), ('brew loop', 5), ('soft pressure release', 25))):
+def record(bd, seconds, modes=(('pre-infusion main', 0), ('brew loop', 5), ('soft pressure release', 25)), settle=True):
     """Drive a logger session for <seconds> through brew_log_service every 30 ms, weight rising 1.5 g/s."""
     log = bd.brew_logger
     t0 = utime.ticks_ms()
@@ -125,6 +146,8 @@ def record(bd, seconds, modes=(('pre-infusion main', 0), ('brew loop', 5), ('sof
         hooks.remove(hook)
         ready = log.end_session(utime.ticks_ms(), bd.weight, 'spr_end')
         BL.brew_log_service(bd, utime)
+    if settle:
+        settle_rest(bd)
     return ready, out.getvalue()
 
 
@@ -222,6 +245,82 @@ with contextlib.redirect_stdout(io.StringIO()) as o:
     commands.handle_command(bd, 'brew_log:ack:7')
 check('brew_log:ack:<id> frees the log', bd.pending_brew_log is None and not bd.brew_log_send_requested
       and bd.command_known, o.getvalue().strip())
+
+# ---------------------------------------------------------------- 2b. flash queue (V-4904)
+def cmd(bd, c):
+    with contextlib.redirect_stdout(io.StringIO()) as o:
+        commands.handle_command(bd, c)
+    return o.getvalue()
+
+def files(path): return sorted(x for x in os.listdir(path) if x.endswith('.log'))
+
+qp = tempfile.mkdtemp()
+bd = brew_data(qp)
+record(bd, 20, settle=False)
+check('no flash write right after the shot', files(qp) == [] and bd.pending_brew_log is None)
+settle_rest(bd, 2)
+check('no flash write before %d ms of rest' % BS.REST_MS, os.listdir(qp) == [])
+pins[11] = 1
+hook = lambda: BL.brew_log_service(bd, utime)
+hooks.append(hook); advance(5); hooks.remove(hook)
+check('no flash write with the pump relay on', os.listdir(qp) == [])
+pins[11] = 0
+bd.temperature_sensor = types.SimpleNamespace(c1_executing=lambda: True)
+settle_rest(bd, 5)
+check('no flash write while core 1 executes', os.listdir(qp) == [])
+bd.temperature_sensor = types.SimpleNamespace(c1_executing=lambda: False)
+bd.diag = types.SimpleNamespace(quiet=True)
+settle_rest(bd, 5)
+check('no flash write in diag quiet', os.listdir(qp) == [])
+bd.diag.quiet = False
+record(bd, 20, settle=False)
+check('second shot before the write: nothing lost or written', os.listdir(qp) == [])
+settle_rest(bd)
+check('both shots stored, oldest is sent first', files(qp) == ['00001.log', '00002.log']
+      and bd.pending_brew_log['id'] == 1 and bd.brew_log_send_requested and bd.brew_log_tx_reset)
+for bad in ('2', '9', '', 'x'):
+    cmd(bd, 'brew_log:ack:' + bad)
+settle_rest(bd)
+check('ack with another id removes nothing', len(files(qp)) == 2 and bd.pending_brew_log['id'] == 1)
+
+bd = brew_data(qp)
+settle_rest(bd)
+check('reboot: queue kept, oldest offered', files(qp) == ['00001.log', '00002.log'] and bd.pending_brew_log['id'] == 1)
+bd.brew_logger.start(utime.ticks_ms(), 250.0, None)
+cmd(bd, 'brew_log:ack:1')
+settle_rest(bd)
+check('ack during a shot: file stays until the shot is over', len(files(qp)) == 2 and bd.pending_brew_log is None)
+with contextlib.redirect_stdout(io.StringIO()):
+    bd.brew_logger.end_session(utime.ticks_ms(), 250.0, 'short')
+settle_rest(bd)
+check('after the shot: acked file gone, next log offered', files(qp) == ['00002.log']
+      and bd.pending_brew_log['id'] == 2 and bd.brew_log_send_requested)
+cmd(bd, 'brew_log:ack:2'); settle_rest(bd)
+check('last ack empties the queue', files(qp) == [] and bd.pending_brew_log is None)
+bd = brew_data(qp)
+record(bd, 20)
+check('reboot with an empty queue: ids continue', bd.pending_brew_log['id'] == 3, 'id=%s' % bd.pending_brew_log['id'])
+
+# Flash full: the log is served from RAM, and written after an ack has made room
+bd = brew_data()
+real_step = bd.brew_queue.store.step
+def full_step():
+    bd.brew_queue.store._log = None
+    raise OSError(28)
+bd.brew_queue.store.step = full_step
+record(bd, 20); record(bd, 20)
+check('flash full: oldest log served from RAM', bd.pending_brew_log is not None and bd.pending_brew_log['id'] == 1
+      and len(bd.brew_queue._waiting) == 2)
+bd.brew_queue.store.step = real_step
+cmd(bd, 'brew_log:ack:1'); settle_rest(bd)
+check('flash full, then ack: RAM copy freed, next stored and offered', bd.brew_queue._waiting == []
+      and bd.brew_queue.store.ids() == [2] and bd.pending_brew_log['id'] == 2)
+bd = brew_data()
+bd.brew_queue.store.step = full_step
+for i in range(1, 6):
+    with contextlib.redirect_stdout(io.StringIO()):
+        bd.brew_queue.put({'id': i})
+check('RAM limit: %d logs, the first one kept' % BS.MAX_WAITING, [w['id'] for w in bd.brew_queue._waiting] == [1, 4, 5])
 
 # ---------------------------------------------------------------- 3. BLE multipack
 class FakeBLE:
@@ -383,6 +482,7 @@ class Sensor:
 class Temp:
     def read_temperature(self): advance(0.080); return 93.0
     def c1_active(self): return False
+    def c1_executing(self): return False
     def c1_on(self): return False
     def c1_off(self): pass
     def c1_temperature(self): return None
@@ -399,8 +499,7 @@ def shot_brew_data():
     bd.learned_ff_brew = 0.5; bd.pressure_filtered = 0.0; bd.flow_mode = False
     bd.weight = 250.0; bd.weight_ms = 0; bd.flow = None; bd.weight_a = bd.weight_b = 0.0
     bd.weight_limit = 0.0; bd.weight_rise_limit = 0.0
-    bd.pending_brew_log = None; bd.brew_log_send_requested = False; bd.brew_log_tx_reset = False
-    bd.brew_logger = BL.BrewSessionLogger(utime); bd.tray_scale = FakeScale()
+    wire_log(bd); bd.tray_scale = FakeScale()
     return bd
 
 class Ratio:
@@ -422,6 +521,7 @@ def shot(bd, label, seconds):
             BL.brew_log_service(bd, utime)
     finally:
         hooks.remove(hook)
+    settle_rest(bd)
     return out.getvalue()
 
 bd = shot_brew_data()

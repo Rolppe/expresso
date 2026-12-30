@@ -116,7 +116,7 @@ class _Rows:
 
 
 class BrewSessionLogger:
-    def __init__(self, utime):
+    def __init__(self, utime, last_id=0):
         self.utime = utime
         self._state = _ST_IDLE
         self._t0 = 0
@@ -124,14 +124,14 @@ class BrewSessionLogger:
         self._samples = _Rows()
         self._events = []
         self._truncated = False
-        self._id = 0
+        self._id = last_id      # brew_store's largest id: a reboot must not reuse one
         self._phase = None
         self._w0 = None
         self._scale_at_end_g = 0.0
         self._scale_meta = None
 
     def start(self, now, weight_g=None, scale_meta=None):
-        """New shot (brew switch on). A new shot replaces an unacked one."""
+        """New shot (brew switch on). Finished shots are in brew_store.BrewQueue."""
         self._id = (self._id + 1) & 0xFFFF or 1
         self._t0 = now
         self._samples = None    # drop the old rows before reserving the new ones
@@ -273,8 +273,8 @@ class BrewSessionLogger:
 
 
 def brew_log_service(brew_data, utime):
-    """One logger step from the BLE task: a sample while a shot records, and the hand-over to the BLE
-    multipack once the session is READY. Never raises - the log must not take a task down with it."""
+    """One logger step from the BLE task: a sample while a shot records, the hand-over to the queue
+    once the session is READY, and one step of the queue's flash work at rest. Never raises - the log must not take a task down with it."""
     log = getattr(brew_data, 'brew_logger', None)
     if log is None:
         return
@@ -288,9 +288,8 @@ def brew_log_service(brew_data, utime):
                      brew_data.weight, brew_data.RELAY_PUMP.value(), brew_data.RELAY_HEATER.value(),
                      hx_a, hx_b, brew_data.mode)
         if log.is_ready():
-            brew_data.pending_brew_log = log.export_dict()
-            brew_data.brew_log_tx_reset = True
-            brew_data.brew_log_send_requested = True
+            brew_data.brew_queue.put(log.export_dict())
+        brew_data.brew_queue.step(brew_data)
     except Exception as e:
         print('BREW_LOG service error: %r' % (e,))
         try:

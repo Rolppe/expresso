@@ -28,6 +28,7 @@ from commands           import handle_command
 from classes            import BrewData, HeatingSpeedCalculator, Thermostat, TemperatureSensor, PressureSensor, PumpRatioCalculator, PumpPressureController
 from bluetooth_handler  import BLEHandler
 from brew_logger        import BrewSessionLogger, brew_log_service
+from brew_store         import BrewStore, BrewQueue
 from secrets            import ssid, password
 from preset             import FEATURES, PINS, MAX31865_CONFIG, TARGET_TEMPERATURES, DIAGNET, BLE
 from backflush          import run_backflush
@@ -120,8 +121,11 @@ brew_data = BrewData(
 brew_data.tbusy = ['-', 0]
 
 # Brew log (EXPRESSO-UUTTOLOKI, 5.10.2026): run_shot starts and ends a session on the brew switch, the BLE
-# task samples it at 10 Hz and sends the finished shot to the app as the August brew_log multipack
-brew_data.brew_logger = BrewSessionLogger(utime)
+# task samples it at 10 Hz and sends the finished shot to the app as the August brew_log multipack. Shots the
+# app has not acked wait in the flash (brew_store.py, V-4904)
+brew_store = BrewStore()
+brew_data.brew_queue = BrewQueue(brew_store, utime)
+brew_data.brew_logger = BrewSessionLogger(utime, brew_store.max_id())
 brew_data.tray_scale = tray_scale
 # The app straight over Wi-Fi (wifilink.py, EXPRESSO-WIFI-APPI vaihe 1): needs DIAGNET's radio and boot id
 brew_data.wifi_link = None

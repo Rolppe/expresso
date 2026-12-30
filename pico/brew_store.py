@@ -13,6 +13,8 @@ from brew_logger import _Rows
 
 DIR = 'brewlog'
 MAX_LOGS = 8                # worst case about 170 KB; the free flash has not been measured yet
+REST_MS = 3000              # pump and core 1 executor idle this long before the queue touches the flash
+MAX_WAITING = 3             # finished logs held in RAM while they cannot be written
 SUFFIX = '.log'
 TMP = 'write.tmp'
 BAD = 'last.bad'            # the latest unreadable file is kept for diagnosis, older ones are replaced
@@ -81,7 +83,7 @@ class BrewStore:
         self._block = 0
 
     def step(self):
-        """Write one piece. True when the log is safely in the queue. OSError (flash full): nothing is
+        """Write one piece. True when the log is safely in the queue. OSError (flash full) or MemoryError: nothing is
         queued, the tmp file is gone and the caller still has the log."""
         log = self._log
         if log is None:
@@ -100,7 +102,7 @@ class BrewStore:
                 f.write(str(log['id']))
             os.rename(self._p(LAST_ID + '.tmp'), self._p(LAST_ID))
             os.rename(self._p(TMP), self._name(log['id']))
-        except OSError:
+        except (OSError, MemoryError):
             self._log = None
             try:
                 self._close()
@@ -158,3 +160,69 @@ class BrewStore:
             os.remove(path)
         except OSError:
             pass
+
+
+class BrewQueue:
+    """Finished logs from the logger to the flash and from there, oldest first, to brew_data.pending_brew_log,
+    which BLE, Wi-Fi and brew_log? send. All flash work is here and only at rest. An ack only sets
+    brew_data.brew_log_acked, so an ack during a shot removes its file after the shot."""
+
+    def __init__(self, store, utime):
+        self.store = store
+        self.utime = utime
+        self._waiting = []      # finished logs not in the flash yet, oldest first
+        self._full = False      # the last write failed: serve from RAM until an ack or a new log
+        self._rest_since = None
+
+    def put(self, log):
+        self._waiting.append(log)
+        self._full = False
+        if len(self._waiting) > MAX_WAITING:
+            # Never the first one while it is being written or sent
+            print('BREW_STORE RAM full: dropped id=%d' % self._waiting.pop(1)['id'])
+
+    def _at_rest(self, bd):
+        # The phase-controlled pump is off between mains cycles, so one zero is not rest
+        diag = getattr(bd, 'diag', None)
+        tsens = getattr(bd, 'temperature_sensor', None)
+        if (bd.brew_logger.is_active() or bd.RELAY_PUMP.value() or (diag is not None and diag.quiet) or
+                (tsens is not None and tsens.c1_executing())):
+            self._rest_since = None
+            return False
+        now = self.utime.ticks_ms()
+        if self._rest_since is None:
+            self._rest_since = now
+        return self.utime.ticks_diff(now, self._rest_since) >= REST_MS
+
+    def step(self, bd):
+        """One piece of flash work: write, then ack, then load the next log to send."""
+        if not self._at_rest(bd):
+            return
+        if self._waiting and not self._full:
+            if not self.store.busy():
+                self.store.add(self._waiting[0])
+            try:
+                if self.store.step():
+                    self._waiting.pop(0)
+            except (OSError, MemoryError) as e:
+                self._full = True
+                print('BREW_STORE write failed, log stays in RAM: %r' % (e,))
+        elif bd.brew_log_acked is not None:
+            log_id = bd.brew_log_acked
+            bd.brew_log_acked = None
+            self.store.ack(log_id)
+            self._waiting = [w for w in self._waiting if w['id'] != log_id]
+            self._full = False
+        elif bd.pending_brew_log is None:
+            try:
+                log = self.store.head()
+            except MemoryError as e:
+                self._rest_since = None     # try again after a new rest period, not every 30 ms
+                print('BREW_STORE load failed: %r' % (e,))
+                return
+            if log is None and self._waiting:
+                log = self._waiting[0]
+            if log is not None:
+                bd.pending_brew_log = log
+                bd.brew_log_tx_reset = True
+                bd.brew_log_send_requested = True

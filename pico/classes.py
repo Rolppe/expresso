@@ -301,6 +301,8 @@ class BrewData:
         # shot waits in pending_brew_log (RAM) until the app acks it; the flags drive bluetooth_handler's
         # multipack and are set by commands (sync, brew_log?, brew_log:ack) and brew_logger.brew_log_service.
         self.brew_logger             = None
+        self.brew_queue              = None     # brew_store.BrewQueue, set by main.py
+        self.brew_log_acked          = None     # id the app acked, BrewQueue removes its file at rest
         self.tray_scale              = None
         # App tare and scale calibration (scalecal.py, EXPRESSO-WIFI-APPI vaihe 0): weight_g = weight - tare_abs_g
         self.tare_abs_g              = None
@@ -2518,6 +2520,10 @@ class TemperatureSensor:
         """True while core 1 owns the sensor: the reading loop (WANT 1) or the executor with TEMP (WANT 3)."""
         st = self.c1
         return st is not None and (st[C1_WANT] == 1 or (st[C1_WANT] == 3 and self.cx[CX_TEMP] == 1))
+
+    def c1_executing(self):
+        """True while core 1 runs the pump executor or the jitter test, not the plain reading loop."""
+        return self.c1 is not None and self.c1[C1_WANT] > 1
 
     def c1_active(self):
         return self.c1_reads() and self.c1[C1_RUN] == 1

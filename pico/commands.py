@@ -785,11 +785,18 @@ def handle_command(brew_data, command):
                                       else 'none pending'))
 
     elif command.startswith('brew_log:ack'):
-        # brew_log:ack:<id> frees the RAM copy. Like August, any ack clears: the app acks only what it stored.
-        brew_data.pending_brew_log = None
-        brew_data.brew_log_send_requested = False
-        brew_data.brew_log_tx_reset = True
-        print('BREW_LOG ack id=%s' % command[len('brew_log:ack:'):])
+        # brew_log:ack:<id> clears only the log it names (V-4904): a late ack must not remove the next shot.
+        # brew_store.BrewQueue removes the file and loads the next log at rest.
+        ack_id = command[len('brew_log:ack:'):]
+        log = brew_data.pending_brew_log
+        if log is not None and ack_id == str(log['id']):
+            brew_data.pending_brew_log = None
+            brew_data.brew_log_acked = log['id']
+            brew_data.brew_log_send_requested = False
+            brew_data.brew_log_tx_reset = True
+            print('BREW_LOG ack id=%s' % ack_id)
+        else:
+            print('BREW_LOG ack ignored id=%s' % ack_id)
 
     else:
         # Unknown command: the caller must be able to tell. main.py printed CMD_OK for every line it
