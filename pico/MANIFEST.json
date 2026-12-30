@@ -31,18 +31,23 @@
   },
   {
     "name": "/brew_logger.py",
-    "sha256": "b9f4c4e50a02e055e947222935eae50ba3037501b72e9d56795b562645ea2b31",
-    "size": 11594
+    "sha256": "c4d706266de797843f080eb74e837e119443201475a89833106d0a858da6c392",
+    "size": 12465
+  },
+  {
+    "name": "/brew_store.py",
+    "sha256": "9aa2a23a4ead2a3754945eeed58aef591e68989c7b006d705b6f16ed5aae746d",
+    "size": 8815
   },
   {
     "name": "/classes.py",
-    "sha256": "e5b414c3345804047a74a15dfeb48c03eeece4d86bd5db80509f73556c463aa8",
-    "size": 122553
+    "sha256": "15d85dd365db6df5ea3d7b5aa4d18cac9d4c3da4a6bf0d65e40a207d777c2598",
+    "size": 122935
   },
   {
     "name": "/commands.py",
-    "sha256": "e0b386d5d21429c02ac695866fd51c9387b95a6b53f3c6b9808019c6c880d973",
-    "size": 35306
+    "sha256": "12b1c6b979c964e16cb13db4df1da7e8833fbc6f37e7b06e041b7060099ce148",
+    "size": 35642
   },
   {
     "name": "/descale.py",
@@ -76,8 +81,8 @@
   },
   {
     "name": "/main.py",
-    "sha256": "dbd02e4f8b8a7553271abd74d19686d386be939b2e54910010d4713745a267fe",
-    "size": 30538
+    "sha256": "1ce5d3dea03f04787fbf62d39108249c40cdff3258908b2a7a33cea8c63c33b8",
+    "size": 30761
   },
   {
     "name": "/preset.py",
