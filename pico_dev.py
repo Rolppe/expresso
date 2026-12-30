@@ -312,6 +312,19 @@ class Link:
     def send(self, data):
         self.s.sendall(data)
 
+    def start(self, command, run):
+        """Send a command that may run the pump, after proof that the link carries both ways: the firmware answers
+        an unknown command and does nothing else. The first connection after a flash can be mute (30.12.2026).
+        run = the run as the card names it ('shot 20'); kortin_lupa.py (expresso-dev) reads the CMD_NOT_SENT line:
+        a run that was never sent does not use up its permit."""
+        self.send(b'CMD linkcheck\r\n')
+        try:
+            self.until(b'CMD_UNKNOWN linkcheck', 5)
+        except LinkTimeout:
+            print('CMD_NOT_SENT %s' % run, file=sys.stderr)
+            sys.exit(3)
+        self.send(('CMD %s\r\n' % command).encode())
+
     # ---- raw REPL (after devsafe) ----
     def enter_devsafe(self):
         def enter_raw():
@@ -387,16 +400,7 @@ class Link:
 
 def cmd(command, seconds=3.0):
     link = Link()
-    # The firmware answers an unknown command and does nothing else: proof that the link carries both ways
-    # before a command that may run the pump is sent.
-    link.send(b'CMD linkcheck\r\n')
-    try:
-        link.until(b'CMD_UNKNOWN linkcheck', 5)
-    except LinkTimeout:
-        # kortin_lupa.py (expresso-dev) reads this line: a command that was never sent does not use up its permit
-        print('CMD_NOT_SENT %s' % command, file=sys.stderr)
-        sys.exit(3)
-    link.send(('CMD %s\r\n' % command).encode())
+    link.start(command, command)
     reply = link.drain(seconds).decode('utf-8', 'replace')
     print(reply)
     if 'CMD_OK ' + command not in reply:
@@ -513,7 +517,7 @@ def shot(seconds, out_path=None):
     # One connection for the command and the capture: reopening the bridge in between lost the
     # first 24 s of test shot 1 (17.9.2026)
     link = Link()
-    link.send(('CMD tshot:%s\r\n' % seconds).encode())
+    link.start('tshot:%s' % seconds, 'shot %s' % seconds)
     capture(float(seconds) + 60, out_path, stop_marker=b'TS_END', link=link)
 
 
@@ -526,7 +530,7 @@ def hold(hold_s, out_path=None):
     link = Link()
     link.s.settimeout(0.1)
     out = open(out_path, 'ab') if out_path else None
-    link.send(b'CMD pvent\r\n')
+    link.start('pvent', 'hold %s' % hold_s)
     end, buf = time.time() + 150, b''       # 200 sykliä x 0,7 s = karkausraja
     # Rivin loppuun asti: PVENT_END ja reason= voivat tulla eri lohkoissa (c1x-20261020-hold1: 'bar=-1.33 r' -> HOLD_ABORT)
     vent_done = lambda b: b'PVENT_END' in b and b'\n' in b[b.find(b'PVENT_END'):]
@@ -577,7 +581,7 @@ def pcap(ms, out_path=None):
     # goes to the firmware unchanged, only the <ms> part feeds the host-side timeout.
     ms_part = ms.split(':', 1)[0]
     link = Link()
-    link.send(('CMD pcap:%s\r\n' % ms).encode())
+    link.start('pcap:%s' % ms, 'pcap %s' % ms)
     # Settling is now event-driven and can take up to PCAP_SETTLE_MAX_MS (15 s, korjaus 4) before the
     # capture itself even starts, on top of the pre-existing 20 s margin.
     tail = capture(float(ms_part) / 1000.0 + 15 + 20, out_path, stop_marker=b'PCAP_END', link=link)
@@ -594,7 +598,7 @@ def psweep(arg, out_path=None):
     # Same pattern as pcap(), but stop marker is PSWEEP_END and timeout is at least 180 s
     # (PWM-1B4-PYYHKAISY): a sweep is seven segments and six trim steps at the default n=5.
     link = Link()
-    link.send(('CMD psweep:%s\r\n' % arg).encode())
+    link.start('psweep:%s' % arg, 'psweep %s' % arg)
     tail = capture(180, out_path, stop_marker=b'PSWEEP_END', link=link)
     text = tail.decode('utf-8', 'replace')
     line = next((l for l in text.splitlines() if l.startswith('PSWEEP_END')), None)
@@ -608,7 +612,7 @@ def psweep(arg, out_path=None):
 def plen(arg, out_path=None):
     # Gap-length sweep: does the cut quantise to mains half cycles? Stop marker PLEN_END.
     link = Link()
-    link.send(('CMD plen:%s\r\n' % arg).encode())
+    link.start('plen:%s' % arg, 'plen %s' % arg)
     tail = capture(300, out_path, stop_marker=b'PLEN_END', link=link)
     text = tail.decode('utf-8', 'replace')
     line = next((l for l in text.splitlines() if l.startswith('PLEN_END')), None)
@@ -622,7 +626,7 @@ def plen(arg, out_path=None):
 def pgap(arg, out_path=None):
     # Same pattern as pstep(): several 20 ms gaps with the alignment searched during the run.
     link = Link()
-    link.send(('CMD pgap:%s\r\n' % arg).encode())
+    link.start('pgap:%s' % arg, 'pgap %s' % arg)
     tail = capture(300, out_path, stop_marker=b'PGAP_END', link=link)
     text = tail.decode('utf-8', 'replace')
     line = next((l for l in text.splitlines() if l.startswith('PGAP_END')), None)
@@ -635,7 +639,7 @@ def pgap(arg, out_path=None):
 
 def vkello(arg, out_path=None):
     link = Link()
-    link.send(('CMD vkello:%s\r\n' % arg).encode())
+    link.start('vkello:%s' % arg, 'vkello %s' % arg)
     tail = capture(300, out_path, stop_marker=b'VKELLO_END', link=link)
     text = tail.decode('utf-8', 'replace')
     line = next((l for l in text.splitlines() if l.startswith('VKELLO_END')), None)
@@ -648,7 +652,7 @@ def vkello(arg, out_path=None):
 def vsweep(reps, out_path=None):
     # Phase sweep of single 10 ms gaps from the mains clock edge (TILAUS-K/L step 1, 24.9.2026).
     link = Link()
-    link.send(('CMD vsweep:%s\r\n' % reps).encode())
+    link.start('vsweep:%s' % reps, 'vsweep %s' % reps)
     tail = capture(300, out_path, stop_marker=b'VSWEEP_END', link=link)
     text = tail.decode('utf-8', 'replace')
     line = next((l for l in text.splitlines() if l.startswith('VSWEEP_END')), None)
@@ -662,7 +666,7 @@ def klamp(seconds, out_path=None):
     # Throttle warm-up (24.9.2026): success is reason=done — the plateau pressure is held with the
     # pump unlimited. timeout means the throttle still needed limiting when the time ran out.
     link = Link()
-    link.send(('CMD klamp:%s\r\n' % seconds).encode())
+    link.start('klamp:%s' % seconds, 'klamp %s' % seconds)
     tail = capture(float(seconds) + 20, out_path, stop_marker=b'KLAMP_END', link=link)
     text = tail.decode('utf-8', 'replace')
     line = next((l for l in text.splitlines() if l.startswith('KLAMP_END')), None)
@@ -676,7 +680,7 @@ def pstep(arg, out_path=None):
     # Same pattern as psweep(), stop marker PSTEP_END. The timeout is 300 s because the run itself
     # is up to 25 s and the device then prints up to 14000 raw samples, 20 to a line.
     link = Link()
-    link.send(('CMD pstep:%s\r\n' % arg).encode())
+    link.start('pstep:%s' % arg, 'pstep %s' % arg)
     tail = capture(300, out_path, stop_marker=b'PSTEP_END', link=link)
     text = tail.decode('utf-8', 'replace')
     line = next((l for l in text.splitlines() if l.startswith('PSTEP_END')), None)
@@ -691,7 +695,7 @@ def phold(seconds, out_path=None):
     # One connection for the command and the capture, same pattern as pcap()/shot(): the bridge
     # serves a single client (single-client serial link).
     link = Link()
-    link.send(('CMD phold:%s\r\n' % seconds).encode())
+    link.start('phold:%s' % seconds, 'phold %s' % seconds)
     tail = capture(float(seconds) + 20, out_path, stop_marker=b'PHOLD_END', link=link)
     text = tail.decode('utf-8', 'replace')
     line = next((l for l in text.splitlines() if l.startswith('PHOLD_END')), None)

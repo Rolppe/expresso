@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke test for pico_dev.py Link.until noise handling and enter_devsafe bridge reopen.
+"""Smoke test for pico_dev.py Link.until noise handling, enter_devsafe bridge reopen and the link probe before a run.
 No device, no network, no adb; never runs pico_dev.py as a CLI."""
 import os
 import socket
@@ -10,6 +10,7 @@ SRC_DIR = os.path.abspath(os.path.join(HERE, '..'))
 sys.path.insert(0, SRC_DIR)
 import pico_dev  # noqa: E402
 
+LINK = pico_dev.Link
 NOISE = b"OK hi\x04\x04>Received: 'sync'\r\n"
 results = []
 
@@ -35,12 +36,15 @@ class FakeSock:
         if self.on_send:
             self.on_send(self, data)
 
+    def settimeout(self, seconds):
+        pass
+
     def close(self):
         pass
 
 
 def make_link(sock):
-    link = object.__new__(pico_dev.Link)
+    link = object.__new__(LINK)
     link.s = sock
     return link
 
@@ -107,9 +111,37 @@ except pico_dev.LinkTimeout:
     ok_d = ok_d and len(calls2) == 0
 check('d devsafe reopen', ok_d, 'reopen=%d/%d %s' % (len(calls), len(calls2), info))
 
+
+# (e) a mute link: nothing but the probe is sent; (f) a live link: the run starts after the probe
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+real_link, real_until, real_capture = pico_dev.Link, pico_dev.Link.until, pico_dev.capture
+pico_dev.Link.until = lambda self, marker, seconds: real_until(self, marker, min(seconds, 0.2))
+pico_dev.capture = lambda *a, **k: b''
+RUNS = [('cmd', 'kswp:20:4', 'kswp:20:4', 'kswp:20:4'), ('shot', '20', 'tshot:20', 'shot 20'), ('hold', '5', 'pvent', 'hold 5'),
+        ('pcap', '20', 'pcap:20', 'pcap 20'), ('phold', '5', 'phold:5', 'phold 5')]
+for name, arg, wire, run in RUNS:
+    sock = FakeSock()
+    pico_dev.Link = lambda: make_link(sock)
+    err, code = io.StringIO(), None
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+        try:
+            getattr(pico_dev, name)(arg)
+        except SystemExit as e:
+            code = e.code
+    check('e %s mute link' % name, code == 3 and sock.sent == [b'CMD linkcheck\r\n']
+          and err.getvalue() == 'CMD_NOT_SENT %s\n' % run, '%s %r %r' % (code, sock.sent, err.getvalue()))
+    sock = FakeSock(on_send=lambda k, d: k.chunks.append(b'CMD_UNKNOWN linkcheck\r\n') if b'linkcheck' in d else None)
+    link = make_link(sock)
+    link.start(wire, run)
+    check('f %s live link' % name, sock.sent == [b'CMD linkcheck\r\n', ('CMD %s\r\n' % wire).encode()], repr(sock.sent))
+pico_dev.Link, pico_dev.capture = real_link, real_capture
+pico_dev.Link.until = real_until
+
 n = sum(results)
-if n == 4:
-    print('LINK_SMOKE OK 4/4')
+if n == len(results):
+    print('LINK_SMOKE OK %d/%d' % (n, n))
     sys.exit(0)
-print('LINK_SMOKE FAIL %d/4' % n)
+print('LINK_SMOKE FAIL %d/%d' % (n, len(results)))
 sys.exit(1)
