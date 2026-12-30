@@ -11,7 +11,7 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-HOOK = os.path.join(HERE, '..', 'ohjevahti.py')
+HOOK = os.path.join(HERE, '..', '..', 'expresso-dev', 'ohjevahti.py')
 TMP = tempfile.mkdtemp(prefix='ohjevahti-')
 KIRJA = os.path.join(TMP, 'OHJEKIRJA.json')
 TILA = os.path.join(TMP, 'tila.json')
