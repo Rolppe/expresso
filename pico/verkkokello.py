@@ -23,7 +23,15 @@ T_MIN = 19950
 T_MAX = 20050
 LAG_US = 39000
 LOCK_US = 1000
-AMP_MIN = 0.1     # bar: heikompi vareily ei paivita kelloa (amplitudiportti)
+AMP_MIN = 0.1     # bar: heikompi vareily ei paivita kelloa tavallisena ikkunana (amplitudiportti)
+# Heikko ikkuna (V-3601, 30.12.2026): kun viivetta on opittu, vareily alle AMP_MIN ohjaa kelloa omalla kohinallaan
+# (mitattu z-hajonta 1,6-2,6 ms), portti R_ISKU_GATE sd. Muuten nousevassa paineessa liian suureksi opittu viive siirsi
+# kelloa 2,3 ms vareilyn heikettya; simulaatiossa siirtyma jaa 0,4 ms:iin.
+R_HEIKKO_SD_US = 2200
+# Kohinaportti: ilman vareilya z on tasajakautunut (sd 5,8 ms) ja 2/3 ikkunoista lapaisisi 3 sd:n portin. Kun heikkojen
+# ikkunoiden z:n liukuva tehollisarvo ylittaa taman, heikko ikkuna ei ohjaa kelloa ja iskuoppi jatkaa opitulla viiveella.
+HEIKKO_RMS_US = 3500
+HEIKKO_ALPHA = 1 / 8
 # Transienttiportti (EXPRESSO-VERKKOKELLO-KORJAUS 23.9.2026): paineen uudelleennousussa tauon
 # jalkeen vareilyn viive on 4-5 ms tavallista suurempi ~0,8 s ajan ja amplitudi 2-5-kertainen
 # (vkello-20260923-a/b/d, 5 s tauko). Ikkuna, jonka amplitudi ylittaa GATE_RATIO x hyvaksyttyjen
@@ -76,6 +84,7 @@ class Verkkokello:
         self.p_ref, self.p_run, self.pgated = None, 0, 0
         self.iq_ok_t = None                 # viimeisen kelloa paivittaneen IQ-ikkunan hetki
         self.lag, self.lag_n = float(RISE_LAG_US), 0
+        self.heikko_v = float(R_HEIKKO_SD_US * R_HEIKKO_SD_US)  # heikkojen ikkunoiden z^2:n liukuva keskiarvo
 
     def _m(self, t):
         return (utime.ticks_diff(t, self.ref) - self.frac) / self.T
@@ -254,11 +263,17 @@ class Verkkokello:
         ang = math.atan2(Q, I)
         z = ang * self.iq_T / (2 * math.pi) - LAG_US
         z -= self.iq_T * round(z / self.iq_T)
-        # KURI-lokiin (K7 iskuvaje): -2 = alle AMP_MIN; z myos silloin (V-3601), mutta kelloa se ei paivita
+        # KURI-lokiin (K7 iskuvaje): -2 = alle AMP_MIN eika paivittanyt, 5 = alle AMP_MIN ja paivitti; z aina (V-3601)
         self.last_amp, self.last_g, self.last_z = amp, -2, z
-        if amp < AMP_MIN: return None
         half = utime.ticks_diff(t, self.iq_t0) // 2
         t_mid = utime.ticks_add(self.iq_t0, half)
+        if amp < AMP_MIN:
+            if learn and self.lag_n:
+                self.heikko_v += HEIKKO_ALPHA * (z * z - self.heikko_v)
+                if self.heikko_v <= HEIKKO_RMS_US * HEIKKO_RMS_US and abs(z) <= R_ISKU_GATE * R_HEIKKO_SD_US:
+                    self.update(t_mid, z, R_HEIKKO_SD_US * R_HEIKKO_SD_US)
+                    self.iq_ok_t, self.last_g = t, 5
+            return None
         if not learn:
             return (z, amp, mean, -1)   # vain lokiin (nousu, TILAUS-G): ei portteja, ei paivitysta
         g = self.accept(amp, mean)

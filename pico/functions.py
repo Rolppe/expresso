@@ -3643,6 +3643,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     p_filt = p_max = raw_max = 0.0
     strokes = err = late_max = windows = learned = n_slot = 0
     lidx = lwr = 0  # V-3601: lmax-kohdan indeksi ja ytimen 0 kirjoitusviive (c1x)
+    gmax = ts_us = tc_us = tr_us = 0   # V-3601: ytimen 1 pisin naytevali ja lampotila-askeleet (us, CX_GMAX/TS/TC/TR)
     lock_ms = -1
     T0_us = 0.0                  # V-3601: kellon jakso lukitushetkella; KURI_RLAG T0_us= (ajautuma = T_us - T0_us)
     e1_us, Tavg_dt, Tavg_n = None, 0, 0   # V-3601: viimeisin laskettu reuna, reunojen vali ja jaksot (KURI_RLAG Tavg_us=)
@@ -3920,6 +3921,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                 # Ytimen 1 jonon tila ei jaa paalle: ensin lupa pois, sitten pinni ja toteuttaja (kuten uutto)
                 err, late_max = c1t.cx[CL.CX_LATE], c1t.cx[CL.CX_LMAX]
                 lidx, lwr = c1t.cx[CL.CX_LIDX], c1t.cx[CL.CX_LWR]
+                gmax, ts_us, tc_us, tr_us = [c1t.cx[k] for k in (CL.CX_GMAX, CL.CX_TS, CL.CX_TC, CL.CX_TR)]
                 c1t.cx_ok[0] = 0
                 c1t.cx[CL.CX_ARMED] = 0
                 RELAY_PUMP.value(0)
@@ -3939,9 +3941,9 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
             RELAY_SOLENOID.value(0)
     if clock is not None and learned:
         brew_data.mains_T_us = clock.T
-    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d lidx=%d lwr=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d ceil=%d' % (
+    print('KURI_END reason=%s filt=%.2f filt_max=%.2f raw_max=%.2f n=%d lock_ms=%d unl=%d win=%d learned=%d err=%d lmax=%d lidx=%d lwr=%d jmax=iq:%d,gc:%d,pr:%d,yld:%d ms=%d c1x=%d ceil=%d gmax=%d ts=%d tc=%d tr=%d' % (
         reason, p_filt, p_max, raw_max, strokes, lock_ms, unlocks, windows, learned, err, late_max, lidx, lwr, jm[0], jm[1], jm[2], jm[3],
-        utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0, ceil_n))
+        utime.ticks_diff(utime.ticks_ms(), start), 1 if c1x else 0, ceil_n, gmax, ts_us, tc_us, tr_us))
     if c1x:
         # V-3601: kohta:tyo:kesto:etumatka:tyon lopusta kirjaukseen:vara (us), yksi err-kasvua kohti; pienina palasina (K7e)
         print('KURI_LATE n=%d' % len(lates), end='')

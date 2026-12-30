@@ -43,6 +43,8 @@ def lead_probe(bd, leads):
     GC.collect = collect
     return orig
 
+C1_MAX = ((CL.CX_GMAX, 1311), (CL.CX_TS, 211), (CL.CX_TC, 222), (CL.CX_TR, 433))   # us, KURI_END gmax/ts/tc/tr
+
 
 def main():
     fails = []
@@ -56,11 +58,18 @@ def main():
     for rate, seed, phi in ((25, 1, 7300.0), (24, 2, 3100.0), (3, 3, 11000.0), (25, 4, 2100.0), (16, 5, 7300.0)):
         bd = c1x_bd(rate, phi_us=phi)
         leads = []
-        orig = lead_probe(bd, leads)
+        orig, start = lead_probe(bd, leads), F._c1x_start
+
+        async def start_max(*a):
+            c1 = await start(*a)
+            for k, v in C1_MAX:
+                c1.cx[k] = v
+            return c1
+        F._c1x_start = start_max
         try:
             txt, t_call = K.run(bd, 20.0, seed=seed, stall_hz=10.0, stall_ms=(13, 28))
         finally:
-            GC.collect = orig
+            GC.collect, F._c1x_start = orig, start
         all_leads += leads
         tag = '%d/50 s%d' % (rate, seed)
         ts = bd.temperature_sensor
@@ -76,6 +85,10 @@ def main():
         lidx, lwr = K.E.field(txt, 'KURI_END', 'lidx'), K.E.field(txt, 'KURI_END', 'lwr')
         check('%s KURI_END lidx/lwr = ydin 1:n cx' % tag,
               lidx == str(ts.cx[CL.CX_LIDX]) and lwr == str(ts.cx[CL.CX_LWR]), 'lidx=%s lwr=%s' % (lidx, lwr))
+        # V-3601: ytimen 1 askelmaksimit (us) oikeissa kentissa; simulaattori ei mallinna kestoja, arvot annetaan (C1_MAX)
+        c1 = [K.E.field(txt, 'KURI_END', k) for k in ('gmax', 'ts', 'tc', 'tr')]
+        check('%s KURI_END gmax/ts/tc/tr = ydin 1:n cx' % tag,
+              c1 == [str(v) for _, v in C1_MAX], c1)
         # Lukituksen purku (6eabd81, K7): purun ajan taysi sykli (vali 1 jakso), sitten lukitus palaa. Kuvio
         # tarkistetaan purkujen valisissa lukituissa jaksoissa, joita on enintaan unl + 1 (V-3667).
         unl = int(K.E.field(txt, 'KURI_END', 'unl') or 0)

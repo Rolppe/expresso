@@ -15,19 +15,22 @@ def ok(nimi, ehto, lisa=''):
     print('%s %s %s' % ('OK  ' if ehto else 'FAIL', nimi, lisa))
 
 
-def aja(d, iq_s, s=40, bar=8.5, seed=1, bar_s=0):
-    """d = todellinen viive (us), iq_s = IQ-ikkunoiden loppuhetki. IQ kulkee oikeaa reittia iq_start/add/close.
+def aja(d, iq_s, s=40, bar=8.5, seed=1, bar_s=0, heikko=None):
+    """d = todellinen viive (us) tai viive(t s), iq_s = vahvan vareilyn loppuhetki. heikko = (amplitudi, kohina bar) sen
+    jalkeen; None = IQ-ikkunoita ei enaa suljeta. IQ kulkee oikeaa reittia iq_start/add/close.
     bar_s = hetki, jolloin iskujen paine nousee yli P_ISKU_MIN_BAR:n. Palauttaa kellon ja vaihevirheet (s, us) verkon reunaan nahden."""
+    viive = d if callable(d) else lambda t: d
     rnd = random.Random(seed); c = vk.Verkkokello(0); err, g = [], []
     c.iq_start(0); seur = 500000
     for t in range(0, int(s * 1e6), 1000):
-        a = 0.2 if t < iq_s * 1e6 else 0.02
-        c.iq_add(t, bar + a * math.cos(2 * math.pi * (t - vk.LAG_US) / T) + rnd.gauss(0, 0.01))
-        if c.iq_ready(t):
+        a, koh = (0.2, 0.01) if t < iq_s * 1e6 else heikko or (0, 0)
+        c.iq_add(t, bar + a * math.cos(2 * math.pi * (t - vk.LAG_US) / T) + rnd.gauss(0, koh))
+        if a == 0 and heikko is None: c.iq_abort()
+        elif c.iq_ready(t):
             c.iq_close(t); c.iq_start(t)
         if t >= seur:
             on = c.edge(t); seur += 58800
-            g.append(c.isku(on, int(round(on / T) * T + d + rnd.gauss(0, 1700)), bar if t >= bar_s * 1e6 else 6.0)[1])
+            g.append(c.isku(on, int(round(on / T) * T + viive(t / 1e6) + rnd.gauss(0, 1700)), bar if t >= bar_s * 1e6 else 6.0)[1])
             e = c.edge(t); err.append((t / 1e6, e - round(e / T) * T))
     return c, err, g
 
@@ -55,6 +58,23 @@ for bar_s in (9.6, 9.9, 10.2):
         c, err, g = aja(13200, 9.9, seed=seed, bar_s=bar_s)
         p.append(abs(ka(err, 25, 40) - ka(err, 5, 9)))
     ok('vahan oppia (viimeisin lag_n=%d): siirtyma alle 2,5 ms' % c.lag_n, 0 < c.lag_n < 16 and max(p) < 2500, 'suurin %.0f us' % max(p))
+# Heikko vareily (V-3601, 30.12.2026): viive opitaan 15,3 ms:ksi nousevassa paineessa ja lyhenee 12,3 ms:iin vahvan
+# vareilyn loputtua. Heikko ikkuna ohjaa kelloa, joten opittu viive ei siirra sita. Kohina 0,12 bar = laitteen z-hajonta.
+lasku = lambda t: 15300 if t < 5 else 12300 if t > 8 else 15300 - 1000 * (t - 5)
+p = []
+for seed in range(1, 9):
+    c, err, g = aja(lasku, 4.9, s=25, seed=seed, bar_s=4.2, heikko=(0.03, 0.12))
+    p.append(ka(err, 12, 25) - ka(err, 2, 4.9))
+ok('heikko vareily, viive lyhenee 3 ms: siirtyma alle 1 ms', max(map(abs, p)) < 1000, 'ka %.0f, suurin %.0f us' % (sum(p) / 8, max(map(abs, p))))
+# Pelkka kohina ilman vareilya: heikko ikkuna ei saa vieda kelloa
+p = []
+for seed in range(1, 9):
+    c, err, g = aja(13200, 9.9, seed=seed, heikko=(0.0, 0.12))
+    p.append(ka(err, 25, 40) - ka(err, 5, 9))
+ok('pelkka kohina: siirtyma alle 2,5 ms', max(map(abs, p)) < 2500, 'suurin %.0f us' % max(map(abs, p)))
+# Heikko vareily ilman opittua viivetta ei ohjaa kelloa
+c, err, g = aja(13200, 0, s=5, heikko=(0.03, 0.01))
+ok('heikko vareily ilman oppia: ei paivitysta', c.lag_n == 0 and c.iq_ok_t is None and c.last_g == -2, 'g=%d' % c.last_g)
 # Kalibrointiportti: alle P_ISKU_MIN_BAR ja gap-isku eivat opeta eivatka paivita
 c, err, g = aja(13200, 15, s=5, bar=5.0)
 ok('5 bar: ei oppia', set(g) == {3} and getattr(c, 'lag_n', 0) == 0)
