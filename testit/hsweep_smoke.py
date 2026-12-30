@@ -24,10 +24,10 @@ LAG = 20800          # Z -> väreilyn huippu: täydellä syklillä kello asettuu
 
 
 class Plant:
-    def __init__(self, pump, solenoid, shift=0, delta=0.36, bump=0.5, tau=2.0, dead=False, seed=1):
+    def __init__(self, pump, solenoid, shift=0, delta=0.36, bump=0.5, tau=2.0, dead=False, seed=1, noise=0.03):
         self.pump, self.shift, self.delta, self.bump, self.tau, self.dead = pump, shift, delta, bump, tau, dead
         self.p, self.last, self.k, self.on_at, self.z_last, self.act = 0.0, 0, 1, None, -10**9, []
-        self.rnd = random.Random(seed)
+        self.rnd, self.noise = random.Random(seed), noise     # raakanäytteen kohina, sd (bar)
         self.fire_peak = 0.0
         pump.hook = solenoid.hook = lambda: self.advance(U.us)
 
@@ -46,7 +46,7 @@ class Plant:
 
     def bar(self, now):
         self.advance(now)
-        x = self.p + self.rnd.gauss(0, 0.03)
+        x = self.p + self.rnd.gauss(0, self.noise)
         for z, lag in self.act:
             a = (now - z - lag) / 20000
             if a > -0.5: x += self.delta * (a + 0.5) + self.bump * 0.5 * (1 + math.cos(2 * math.pi * a))
@@ -121,6 +121,15 @@ def main():
     check('stop sammuttaa', V.field(out, 'HSWEEP_END', 'reason') not in ('ok', 'error') and bd.pump.v == 0 and bd.solenoid.v == 0, out.splitlines()[-1])
     bd, out, _, _ = run(gain_at=8e6)
     check('ylipaine sammuttaa', V.field(out, 'HSWEEP_END', 'reason') == 'overpressure' and bd.pump.v == 0, out.splitlines()[-1])
+    # Ajo 1 (31.12.2026): tavoite 8,8 bar katkesi ylipaineeseen. Iskun koko 0,45 ja raakakohina 0,4 bar toistavat sen
+    over, target = {}, H.HS_TARGET_BAR
+    try:
+        for tgt in (8.8, target):
+            H.HS_TARGET_BAR = tgt
+            ends = [V.field(run(delta=0.45, noise=0.4, seed=s)[1], 'HSWEEP_END', 'reason') for s in range(1, 7)]
+            over[tgt] = ends.count('overpressure')
+    finally: H.HS_TARGET_BAR = target
+    check('raakakohina: tavoite 8,8 katkeaa, nykyinen ei', over[8.8] > 0 and over[target] == 0, over)
     print('RESULT: %d failed' % len(failed))
     return 1 if failed else 0
 

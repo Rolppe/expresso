@@ -9,7 +9,7 @@ Oma moduuli, jotta se vie muistia vain, kun sita kaytetaan. Menetelma ja paatoss
 import functions as F
 
 HS_REACH_BAR = 7.5        # tayden syklin nousu tahan jaksokeskipaineeseen
-HS_TARGET_BAR = 8.8       # valipulssi vain, kun jaksokeskipaine on alle taman
+HS_TARGET_BAR = 8.0       # valipulssi vain, kun jaksokeskipaine on alle taman (8,8: ajo 1 katkesi ylipaineeseen 10/66)
 HS_PEAK_BAR = 9.5         # ei pulssia, kun jakson raakahuippu on vahintaan tama
 HS_SETTLE_US = 4000000
 HS_RUN_MAX_US = 45000000
@@ -92,8 +92,8 @@ async def pressure_sparse_sweep_run(brew_data, utime, asyncio, reps):
                     v = sum(sm) / F.PGAP_SMOOTH_N
                     if v > pmax: pmax = v
                 elif el >= HS_POST_MS:
-                    print('HSWEEP k=%d cond=%d off_us=%d len_us=%d act_us=%.0f pre=%.3f pmax=%.3f dp=%.3f z_us=%.0f g=%d sd_us=%.0f T_us=%.3f' % (
-                        trials, cond, off_us, len_us, act, pre, pmax, pmax - pre, clock.last_z, clock.last_g, clock.sd_us(now), clock.T))
+                    print('HSWEEP k=%d cond=%d off_us=%d len_us=%d act_us=%.0f pre=%.3f pmax=%.3f dp=%.3f z_us=%.0f g=%d amp=%.3f sd_us=%.0f T_us=%.3f' % (
+                        trials, cond, off_us, len_us, act, pre, pmax, pmax - pre, clock.last_z, clock.last_g, clock.last_amp, clock.sd_us(now), clock.T))
                     trials += 1
                     if trials >= n_trials: break
                     state, cyc, ev = 'hold', 0, slot_after(ticks(), off_hold)
@@ -149,5 +149,5 @@ async def pressure_sparse_sweep_run(brew_data, utime, asyncio, reps):
         brew_data.set_mode('IDLE'); brew_data.vsweep_abort = False
     tray_reason = await F.tray_guard_recheck(brew_data, utime, asyncio, tray_state)
     if tray_reason and reason == 'ok': reason = tray_reason
-    print('HSWEEP_END trials=%d holds=%d late=%d high=%d T_us=%.3f reason=%s' % (
-        trials, holds, late, high, clock.T if clock else 0.0, reason))
+    print('HSWEEP_END trials=%d holds=%d late=%d high=%d T_us=%.3f %s reason=%s' % (
+        trials, holds, late, high, clock.T if clock else 0.0, clock.heikot() if clock else 'hk=0/0', reason))
