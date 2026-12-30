@@ -782,6 +782,7 @@ MPY_KEEP_PY = ('/boot.py', '/main.py')   # firmware entry points are run as .py
 def mpy(manifest_path, out_dir):
     # .mpy set from a .py manifest (UUTTO-PIM1-ANALYYSI-20261216.md, V3): bytecode compiled here does not
     # take the Pico's heap at import. Entries without a local file (secrets.py) are kept as they are.
+    # src and src_sha256 tie each file to the source it was built from; flash() refuses the set when they differ.
     # -march=armv7emsp: the Pico 2 W (RP2350); the flag only matters for native/viper code, of which there is none.
     base = os.path.dirname(os.path.abspath(manifest_path))
     out = os.path.abspath(out_dir)
@@ -809,6 +810,7 @@ def mpy(manifest_path, out_dir):
             name = name[:-3] + '.mpy'
         dst = out + name
         os.makedirs(os.path.dirname(dst), exist_ok=True)
+        src_sha = local_sha(src)
         if name == e['name']:
             shutil.copyfile(src, dst)
         else:
@@ -817,13 +819,29 @@ def mpy(manifest_path, out_dir):
             if r.returncode != 0:
                 print('MPY_FAIL %s: %s' % (e['name'], (r.stderr or r.stdout).strip()[-300:]))
                 return False
-        entries.append({'name': name, 'sha256': local_sha(dst), 'size': os.path.getsize(dst)})
+        entries.append({'name': name, 'sha256': local_sha(dst), 'size': os.path.getsize(dst),
+                        'src': os.path.relpath(src, out), 'src_sha256': src_sha})
     with open(os.path.join(out, 'MANIFEST.json'), 'w') as f:
         json.dump(entries, f, indent=2)
         f.write('\n')
     print('MPY_OK %s: %d entries, %d -> %d B' % (out, len(entries), sum(e.get('size', 0) for e in src_entries),
                                                   sum(e.get('size', 0) for e in entries)))
     return True
+
+
+def stale_sources(entries, base):
+    # Names in an .mpy set whose source changed after pico_dev.py mpy, or that do not say what they were built from.
+    # Entries without a local file (secrets.py) are only compared on the Pico. A .py-only set has no build step.
+    if not any(e['name'].endswith('.mpy') for e in entries):
+        return []
+    stale = []
+    for e in entries:
+        if e['name'] in LOCAL_ONLY or not os.path.exists(base + e['name']):
+            continue
+        src = os.path.join(base, e.get('src') or '')
+        if not e.get('src') or not os.path.isfile(src) or local_sha(src) != e.get('src_sha256'):
+            stale.append(e['name'])
+    return stale
 
 
 def shadowed(manifest):
@@ -947,6 +965,12 @@ def flash(manifest_path, force=False):
         if os.path.exists(path) and local_sha(path) != e['sha256']:
             print('FLASH_FAIL local %s does not match the manifest (run: pico_dev.py manifest)' % path)
             return False
+    # Not a --force matter either: the set would run other code than the tree shows. An older version is flashed
+    # from a worktree of that commit, with its own pico_dev.py mpy.
+    stale = stale_sources(entries, base)
+    if stale:
+        print('FLASH_FAIL stale .mpy set, source changed or not recorded: %s (run: pico_dev.py mpy)' % ' '.join(stale))
+        return False
     head, warns = git_flash_warnings(base)
     for w in warns:
         print('FLASH_WARN %s' % w)

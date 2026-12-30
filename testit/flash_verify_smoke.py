@@ -104,6 +104,42 @@ state.update(sessions=0, post_hash=good)
 check('.py set blocks before link, also with --force',
       pico_dev.flash(src) is False and pico_dev.flash(src, True) is False and state['sessions'] == 0)
 
+# an .mpy set is flashed only when its recorded sources are the ones in the tree, also with --force
+srcdir, setdir = os.path.join(tmp, 'pico'), os.path.join(tmp, 'pico-mpy')
+os.mkdir(srcdir)
+for n in ('main.py', 'functions.py'):
+    open(os.path.join(srcdir, n), 'wb').write(data)
+fake_cross = os.path.join(tmp, 'mpy-cross')
+with open(fake_cross, 'w') as f:
+    f.write('#!/bin/sh\n[ "$1" = --version ] && { echo "mpy-cross emitting mpy v6.3"; exit; }\ncp "$6" "$5"\n')
+os.chmod(fake_cross, 0o755)
+pico_dev.MPY_CROSS = fake_cross
+smanifest, mset = os.path.join(srcdir, 'MANIFEST.json'), os.path.join(setdir, 'MANIFEST.json')
+with open(smanifest, 'w') as f:
+    json.dump([{'name': n, 'sha256': good, 'size': len(data)} for n in ('/main.py', '/functions.py')]
+              + [{'name': '/secrets.py', 'sha256': good, 'size': 1}], f)
+
+
+def flash_set(force=False):
+    state.update(sessions=0, post_hash=good)
+    return pico_dev.flash(mset, force), state['sessions']
+
+
+pico_dev.shadowed = lambda manifest: []
+check('mpy builds the set', pico_dev.mpy(smanifest, setdir) is True)
+built = json.load(open(mset))
+check('mpy records src and src_sha256', [(e.get('src'), e.get('src_sha256')) for e in built]
+      == [('../pico/main.py', good), ('../pico/functions.py', good), (None, None)])
+check('fresh .mpy set proceeds', flash_set() == (True, 2))
+for n in ('functions.py', 'main.py'):
+    open(os.path.join(srcdir, n), 'ab').write(b'# edited\n')
+    check('%s edited after mpy blocks before link, also with --force' % n,
+          flash_set() == (False, 0) and flash_set(True) == (False, 0))
+    open(os.path.join(srcdir, n), 'wb').write(data)
+with open(mset, 'w') as f:
+    json.dump([{k: v for k, v in e.items() if not k.startswith('src')} for e in built], f)
+check('.mpy set without src blocks before link', flash_set() == (False, 0) and flash_set(True) == (False, 0))
+
 # restore log file to its prior state
 if saved is None:
     os.remove(logpath)
