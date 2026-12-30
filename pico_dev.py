@@ -29,7 +29,7 @@ Usage:
                                         until PSTEP_END: one skipped mains cycle at target pressure
   pico_dev.py phold <s> [out.log]       CMD phold:<s>, capture PHOLD lines until PHOLD_END
   pico_dev.py vkello <bar> [out.log]    CMD vkello:<bar> (0 = rise ends at plateau only), capture VKELLO lines until VKELLO_END
-  pico_dev.py vsweep <reps> [out.log]   CMD vsweep:<reps 1-5>: vent, rise to plateau, lock the mains clock, then
+  pico_dev.py vsweep <reps|h1-h3> [out.log]   CMD vsweep:<reps 1-5> (h<reps>: sparse strokes at hold pressure, hsweep.py): vent, rise to plateau, lock the mains clock, then
                                         single 10 ms gaps at 0..19 ms from the clock edge + sham + 20 ms,
                                         reps times; VSWEEP/VKELLO lines until VSWEEP_END
   pico_dev.py klamp <s> [out.log]       CMD klamp:<s 10-120>: throttle warm-up — continuous pump to the
@@ -653,9 +653,10 @@ def vsweep(reps, out_path=None):
     # Phase sweep of single 10 ms gaps from the mains clock edge (TILAUS-K/L step 1, 24.9.2026).
     link = Link()
     link.start('vsweep:%s' % reps, 'vsweep %s' % reps)
-    tail = capture(300, out_path, stop_marker=b'VSWEEP_END', link=link)
+    end = 'HSWEEP_END' if str(reps).startswith('h') else 'VSWEEP_END'   # h<reps>: sparse strokes at hold pressure
+    tail = capture(300, out_path, stop_marker=end.encode(), link=link)
     text = tail.decode('utf-8', 'replace')
-    line = next((l for l in text.splitlines() if l.startswith('VSWEEP_END')), None)
+    line = next((l for l in text.splitlines() if l.startswith(end)), None)
     reason = line.split('reason=')[-1].split()[0].strip() if line and 'reason=' in line else None
     if not line or reason != 'ok':
         print('VSWEEP_FAIL reason=%s' % (reason or 'no_end')); return 1

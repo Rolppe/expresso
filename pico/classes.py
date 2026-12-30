@@ -1083,14 +1083,14 @@ class BrewData:
     def abort_pressure_clock(self):
         self.vkello_request, self.vkello_abort = None, True
 
-    def request_phase_sweep(self, reps):
+    def request_phase_sweep(self, reps, sparse=False):
         if self.dev_safe: return False
-        self.vsweep_request, self.vsweep_abort = max(1, min(5, int(reps))), False
+        self.vsweep_request, self.vsweep_abort = (max(1, min(5, int(reps))), sparse), False
         return True
 
     def take_phase_sweep_request(self):
-        reps, self.vsweep_request = self.vsweep_request, None
-        return reps
+        req, self.vsweep_request = self.vsweep_request, None
+        return req
 
     def abort_phase_sweep(self):
         self.vsweep_request, self.vsweep_abort = None, True

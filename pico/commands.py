@@ -316,12 +316,13 @@ def handle_command(brew_data, command):
             try: brew_data.request_pressure_clock(float(arg))
             except Exception: pass
     elif command.startswith('vsweep:'):
-        # vsweep:<reps 1-5> | vsweep:stop — taukojen vaihepyyhkaisy kellon reunasta (TILAUS-K/L)
+        # vsweep:<reps 1-5> | vsweep:h<reps 1-3> | vsweep:stop — vaihepyyhkaisy kellon reunasta (TILAUS-K/L);
+        # h = harvat iskut pitopaineessa (hsweep.py, V-3601)
         arg = command.split(':', 1)[1]
         if arg == 'stop':
             brew_data.abort_phase_sweep()
         else:
-            try: brew_data.request_phase_sweep(float(arg))
+            try: brew_data.request_phase_sweep(float(arg.lstrip('h')), arg.startswith('h'))
             except Exception: pass
     elif command.startswith('pstep:'):
         # pstep:<bar>[:<hold_ms>[:<tail_ms>]] | pstep:stop — yksi ohitettu verkkojakso

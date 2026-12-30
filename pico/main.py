@@ -390,10 +390,11 @@ async def local_program(brew_data):
             await dev_run(pressure_clock_run(brew_data, utime, asyncio, vkello_target))
             continue
 
-        vsweep_reps = brew_data.take_phase_sweep_request()
-        if vsweep_reps:
-            from functions import pressure_phase_sweep_run
-            await dev_run(pressure_phase_sweep_run(brew_data, utime, asyncio, vsweep_reps))
+        vsweep_req = brew_data.take_phase_sweep_request()
+        if vsweep_req:
+            if vsweep_req[1]: from hsweep import pressure_sparse_sweep_run as sweep_run
+            else: from functions import pressure_phase_sweep_run as sweep_run
+            await dev_run(sweep_run(brew_data, utime, asyncio, vsweep_req[0]))
             continue
 
         pstep_target = brew_data.take_pressure_step_request()
