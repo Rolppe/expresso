@@ -1078,7 +1078,9 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                                 w_rd = _bh_tray(brew_data, utime)
                                 if w_rd is not None: pc[3] = w_rd - bh_w0
                             out.append('%s_RAMP_DONE t_ms=%d p=%.2f sp=%.2f' % (tag, utime.ticks_diff(t, t0) // 1000, p5, sp))
-                        if ramp_done: sp = target
+                        # Uutossa pyoristys ajetaan loppuun: hyppy 8,82-8,86 -> 9,0 bar kesken paraabelin lisasi ylitysta
+                        # (V-3601, TILAUS-PYORISTYS, malli 96 paria: 0,54 -> 0,32 bar). Esiuutossa hyppy jaa: ilman sita ylitys kasvoi
+                        if ramp_done and phase != 3: sp = target
                         if sp >= target:
                             sp = target
                             if sp_t is None: sp_t = t
