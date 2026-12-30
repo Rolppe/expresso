@@ -279,7 +279,8 @@ class Verkkokello:
         self.lag_n += 1
         return z, 0
 
-    def iq_close(self, t, learn=True, heikko=True):
+    def iq_close(self, t, learn=True, heikko=True, nousu_sd=None):
+        # nousu_sd: learn=False-ikkuna (nopea nousu) paivittaa kellon talla hajonnalla (us) ilman portteja (gate=6)
         # heikko=False: alle AMP_MIN ikkuna ei paivita kelloa (harva kuvio, V-3601: iskuja on liian vahan korjaamaan sen virhetta)
         n = self.iq_n
         if n == 0: return None
@@ -307,7 +308,10 @@ class Verkkokello:
                     self.last_g = 5
             return None
         if not learn:
-            return (z, amp, mean, -1)   # vain lokiin (nousu, TILAUS-G): ei portteja, ei paivitysta
+            if nousu_sd is None: return (z, amp, mean, -1)   # vain lokiin (nousu, TILAUS-G): ei portteja, ei paivitysta
+            self.update(t_mid, z, nousu_sd * nousu_sd)
+            self.last_g = 6
+            return (z, amp, mean, 6)
         g = self.accept(amp, mean)
         self.last_g = g
         if g == 0:

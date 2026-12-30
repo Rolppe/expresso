@@ -101,9 +101,9 @@ IQ_CLOSE_US = [0]    # kellon ikkunan sulun hinta virtuaaliaikana; tapaus 14: la
 
 
 def _iq_close_cost(close):
-    def wrapped(self, t, learn=True, heikko=True):
+    def wrapped(self, t, learn=True, heikko=True, **kw):
         U.us += IQ_CLOSE_US[0]
-        return close(self, t, learn, heikko)
+        return close(self, t, learn, heikko, **kw)
     return wrapped
 
 
@@ -1165,7 +1165,9 @@ def main():
     # alle, kello on vapaa vaiheessa 2 ja lukittuu vasta vaiheen 3 hitaista ikkunoista (EB_CLK_RATE). Ilman niita
     # (EB_CLK_RATE -inf: vaiheet 3-4 eivat opeta, kuten vanha learn=(phase == 2)) tarkistus kaatuu.
     def clock18(rate):
-        keep, F.EB_CLK_RATE = F.EB_CLK_RATE, rate
+        # rate < 0: suljetaan myos nousun oppi (EB_CLK_NOUSU_SD_US), muuten kello lukittuu siita
+        keep, keep_sd, F.EB_CLK_RATE = F.EB_CLK_RATE, F.EB_CLK_NOUSU_SD_US, rate
+        if rate < 0: F.EB_CLK_NOUSU_SD_US = None
         rs = []
         try:
             for seed, noisy in [(x, False) for x in range(160, 160 + N8_PHASE)] + [(x, True) for x in range(260, 260 + N8_NOISE)]:
@@ -1173,7 +1175,7 @@ def main():
                 txt, stamps = run_brew(bd, 16.0, bim=1, seed=seed, stall_hz=5.0 if noisy else 0.0)
                 rs.append(brew_metrics(bd, txt, stamps, 1))
         finally:
-            F.EB_CLK_RATE = keep
+            F.EB_CLK_RATE, F.EB_CLK_NOUSU_SD_US = keep, keep_sd
         return rs
     for st in ('25b', '26b'):
         rs = [m for noisy in (False, True) for m in t16[(st, noisy, 1)]]

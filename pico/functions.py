@@ -347,10 +347,12 @@ EB_GC_RISE_FRAC = 0.5        # vaiheen 3 taydella nousulla keruu vain nousun alk
 # poikkeaa nousunopeuden mukaan (testit/vkello_dpdt.py, 510 ikkunaa, 4 ajoa: 2-4 bar/s -613 us, 4-7 -961, 7-12 -1091;
 # ajojen valinen ero sd ~850 us), joten kiintea korjaus ei ole harhaton (vkello_rise_learn: noususta opetettu kello
 # -3,9 / +3,6 / -6,8 ms vaarassa lukituksi ilmoitettuna). Alle 2 bar/s nousevissa ikkunoissa poikkeama on +8 us (n 270,
-# -0,5...0,5 bar/s) ja +128 us (n 79, 0,5-2 bar/s), eli LOCK_US:n (1000) alla. Siksi vaiheissa 3-4 ikkuna opettaa vain,
-# kun sen keskipaine nousi edellisesta ikkunasta alle EB_CLK_RATE bar/s: vaiheen 3 taysi nousu ei opeta (gate=-1),
-# rampin loppu ja loppulahestyminen opettavat, joten kello lukittuu ennen pitoa.
+# -0,5...0,5 bar/s) ja +128 us (n 79, 0,5-2 bar/s), eli LOCK_US:n (1000) alla. Siksi vaiheissa 3-4 ikkuna opettaa taydella
+# painolla vain, kun sen keskipaine nousi edellisesta ikkunasta alle EB_CLK_RATE bar/s (rampin loppu ja loppulahestyminen).
 EB_CLK_RATE = 2.0            # bar/s
+# Nopeamman nousun ikkuna paivittaa kellon talla hajonnalla, joka kattaa viiveharhan (ka -613...-1091 us, ajojen sd ~850 us;
+# V-3601). Ilman sita 26b:n kello jai lukitsematta ja tauko osui vaaraan puolijaksoon. None = nousu ei opeta.
+EB_CLK_NOUSU_SD_US = 1500.0
 # Uuton lammitys virtauksesta (TILAUS-N, TILAUS-R, kayttaja 21.10.2026), vaiheet 1-4: jokainen pumpun isku tuo kattilaan
 # kylmaa vetta, jonka lammitys maksaa brew_heat_k ms lammitinaikaa nollapaineessa; iskun tilavuus pienenee paineen mukana
 # (EP5, ~0 BH_PMAX barissa). Lammitin on paalla, kun kertymaa on jaljella. Jaannos maksetaan uuton jalkeen ja kerroin
@@ -1234,10 +1236,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 if clock.iq_ready(tq) and c1 == 0 and iq_lead_ok:
                     lrn = phase == 2
                     if stage_b:
-                        # Vaiheet 3-4: ikkuna opettaa vain, kun sen keskipaine nousi edellisesta alle EB_CLK_RATE bar/s
-                        # (ks. EB_CLK_RATE: nousunopeuden viiveharha). Vaiheen 3 taysi nousu jaa lokiin gate=-1.
+                        # Vaiheet 3-4: ikkuna opettaa taydella painolla, kun sen keskipaine nousi edellisesta alle EB_CLK_RATE bar/s
+                        # (ks. EB_CLK_RATE: nousunopeuden viiveharha). Taysi nousu opettaa hajonnalla EB_CLK_NOUSU_SD_US (gate=6).
                         lrn = ia.clk_slow(tq)
-                    res = clock.iq_close(tq, learn=lrn)
+                    res = clock.iq_close(tq, learn=lrn, nousu_sd=EB_CLK_NOUSU_SD_US if stage_b else None)
                     clock.iq_start(tq)
                     if res is None:
                         win_low += 1          # amplitudi alle AMP_MIN: harvat iskut, ei kellopaivitysta
