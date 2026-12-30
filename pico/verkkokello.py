@@ -260,7 +260,8 @@ class Verkkokello:
         self.update(t_on, z, R_ISKU_SD_US * R_ISKU_SD_US)
         return z, 0
 
-    def iq_close(self, t, learn=True):
+    def iq_close(self, t, learn=True, heikko=True):
+        # heikko=False: alle AMP_MIN ikkuna ei paivita kelloa (harva kuvio, V-3601: iskuja on liian vahan korjaamaan sen virhetta)
         n = self.iq_n
         if n == 0: return None
         mean = self.iq_sum / n
@@ -276,7 +277,7 @@ class Verkkokello:
         half = utime.ticks_diff(t, self.iq_t0) // 2
         t_mid = utime.ticks_add(self.iq_t0, half)
         if amp < AMP_MIN:
-            if learn and self.lag_n:
+            if learn and heikko and self.lag_n:
                 f = 2 * math.pi * z / self.iq_T
                 self.hk_c += HEIKKO_ALPHA * (amp * math.cos(f) - self.hk_c)
                 self.hk_s += HEIKKO_ALPHA * (amp * math.sin(f) - self.hk_s)

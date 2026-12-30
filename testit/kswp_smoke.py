@@ -292,6 +292,23 @@ def main():
         check('11 c1x=%d: vareily loppuu ennen oppia -> kswp_nolag tai kswp_nolock, ei askelta' % c1x,
               why in ('kswp_nolag', 'kswp_nolock') and lagn == 0 and not step_lines(txt), (why, lagn, step_lines(txt)))
 
+    # 12. Heikko ikkuna ei paivita kelloa harvassa kuviossa (V-3601): iq_close saa heikko=False vain askeleessa alle KSWP_OPPI_N
+    VK = E.verkkokello.Verkkokello
+    orig = VK.iq_close
+    for c1x in (0, 1):
+        for rate, odotus in ((4, False), (25, True)):
+            saadut = []
+            def vakoilu(self, t, learn=True, heikko=True):
+                saadut.append(heikko)
+                return orig(self, t, learn, heikko)
+            VK.iq_close = vakoilu
+            try:
+                txt, st, lagn, why, bd = oppi_run(c1x, 2.4, [(rate, 6000)])
+            finally:
+                VK.iq_close = orig
+            check('12 c1x=%d: %d/s -> heikko=%s askeleen aikana' % (c1x, rate, odotus),
+                  why == 'kswp_done' and len(saadut) > 10 and set(saadut[-8:]) == {odotus}, (why, saadut[-8:]))
+
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
 

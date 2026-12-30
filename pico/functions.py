@@ -3713,7 +3713,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                 # Kellon oppiminen kuten uutossa: lukituksen jalkeen vain hitaassa paineen nousussa (clk_slow);
                 # ennen lukitusta aina (taysi nousu nollasta ei muuten koskaan lukittuisi)
                 lrn = ia.clk_slow(tc)
-                res = clock.iq_close(tc, learn=lrn or not phase_ok)
+                res = clock.iq_close(tc, learn=lrn or not phase_ok, heikko=ks[0] >= KSWP_OPPI_N)
                 clock.iq_start(utime.ticks_us() if tst is None else tst)
                 jmax_note(0, ta)
                 if res is not None:

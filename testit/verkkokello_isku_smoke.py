@@ -84,18 +84,21 @@ ok('pelkka kohina: siirtyma alle 2,5 ms', max(map(abs, p)) < 2500, 'suurin %.0f 
 c, err, g = aja(13200, 0, s=5, heikko=(0.03, 0.01))
 ok('heikko vareily ilman oppia: ei paivitysta', c.lag_n == 0 and c.iq_ok_t is None and c.last_g == -2, 'g=%d' % c.last_g)
 # Portti ei lukkiudu: kello 3,5 ms sivussa, yhtenainen heikko vareily -> ikkunat paivittavat; satunnainen suunta -> eivat
-def heikot(vaihe):
+def heikot(vaihe, heikko=True):
     c = vk.Verkkokello(0); c.lag_n = 20; c.hk_c = c.hk_s = 0.0; g = []; t = 0
     for k in range(40):
         c.iq_start(t); f = vaihe(k)
         while not c.iq_ready(t):
             c.iq_add(t, 8.5 + 0.03 * math.cos(2 * math.pi * (t - vk.LAG_US - f) / vk.T_START)); t += 1000
-        c.iq_close(t); g.append(c.last_g)
+        c.iq_close(t, heikko=heikko); g.append(c.last_g)
     return g
 g = heikot(lambda k: 3500)
 ok('kello 3,5 ms sivussa: heikko portti aukeaa', set(g[10:]) == {5}, '%d/40' % g.count(5))
 rnd = random.Random(1); g = heikot(lambda k: rnd.uniform(0, vk.T_START))
 ok('satunnainen vaihe: heikko portti kiinni', g.count(5) <= 4, '%d/40' % g.count(5))
+# Harva kuvio (V-3601): heikko=False -> sama yhtenainen vareily ei paivita kelloa
+g = heikot(lambda k: 3500, heikko=False)
+ok('heikko=False: heikko ikkuna ei paivita', set(g) == {-2}, '%d/40' % g.count(5))
 # Kalibrointiportti: alle P_ISKU_MIN_BAR ja gap-isku eivat opeta eivatka paivita
 c, err, g = aja(13200, 15, s=5, bar=5.0)
 ok('5 bar: ei oppia', set(g) == {3} and getattr(c, 'lag_n', 0) == 0)

@@ -101,9 +101,9 @@ IQ_CLOSE_US = [0]    # kellon ikkunan sulun hinta virtuaaliaikana; tapaus 14: la
 
 
 def _iq_close_cost(close):
-    def wrapped(self, t, learn=True):
+    def wrapped(self, t, learn=True, heikko=True):
         U.us += IQ_CLOSE_US[0]
-        return close(self, t, learn)
+        return close(self, t, learn, heikko)
     return wrapped
 
 
