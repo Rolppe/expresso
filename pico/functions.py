@@ -178,7 +178,8 @@ EU_RATE_MIN = 0.5            # bar/s: hitaammasta noususta ei opita jalkinousua
 EU_RATE_FAST = 8.0           # bar/s: tata nopeampi nousu ei ole huuhtelu (katkaisun huuhtelusaanto, ks. vaihe 1)
 EU_RAMP_BAR_PER_S = 2.0      # sama loppunoston ramppi kuin pre_infusion
 EU_ROUND_BAR = 1.0           # TILAUS-PYORISTYS (kayttaja 30.12.2026): rampin viimeinen 1 bar hidastuu tasaisesti nollaan
-EU_ROUND_S = 1.0             # tassa ajassa, seka esiuutossa etta uutossa (_eu_ramp)
+EU_ROUND_S = 1.0             # tassa ajassa esiuutossa (_eu_ramp)
+EB_ROUND_S = 2.0             # ja tassa uutossa (V-3601, J20 31.12.2026): 1 s:lla viimeinen 1 bar meni ohi 1-2 iskulla
 EU_RAMP_FF_MAX = 0.5         # rampin oman myotakytkennan yläraja (duty)
 EU_GAS_ABS = 1.0             # bar: ilmanpaine, absoluuttinen = mitattu + tama
 EU_GAS_EXP = 2.0             # rampin vahvistus G_katkaisu x ((abs sp) / (abs katkaisu))^tama; 0 = ei kaasujoustoa
@@ -1064,7 +1065,13 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         # (uuttoasento, purku 0,08 s) nostaa p5:n hetkeksi tavoitteeseen, ja pito alkoi transientista
                         # Mitatusta p5:sta, ei ennusteesta (_eu_after_rise): ennuste paatti rampin kesken pyoristyksen (EU_ROUND_BAR,
                         # V-3601 30.12.2026). Matkalla olevat iskut hoitaa rampin hidastuva loppu
-                        sp, ramp_v = _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6)
+                        if phase == 3 and coast_open and p5 < target and \
+                                p5 > _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6, EB_ROUND_S)[0]:
+                            # Uuton jalkinousu karkaa rampin edelle, ja saato notkautti paineen takaisin rampille: ramppi alkaa
+                            # uudelleen mitatusta paineesta, kuitenkin niin etta koko pyoristys jaa jaljelle (V-3601, J20)
+                            ramp_base, ramp_t = min(p5, target - EU_ROUND_BAR), t
+                        sp, ramp_v = _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6,
+                                              EB_ROUND_S if phase == 3 else EU_ROUND_S)
                         if not ramp_done and not coast_open and p5 >= target - EU_HOLD_TOL_BAR:
                             ramp_done = True
                             if stage_b and bh_w0 is not None:
@@ -1251,7 +1258,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # Esto koskee molempia haaroja (c1x ohitti sen, B-jono 17.12.2026). Vain vaiheessa 3: pito voi alkaa ajetusta rampista
                 # ilman ramp_donea, ja silloin esto jatkui koko pidon (esiuutto_smoke 19: 11-12 automaattista keruuta)
                 # Ylaraja: keruu sallitaan EU_GC_APPROACH_MS:n jalkeen (V-3601, laite 30.12.2026) kummankin haaran omilla ehdoilla
-                # alla. Pyoristetty loppu (EU_ROUND_S) kestaa 1 s: ilman ylarajaa keko tayttyi siina (esiuutto_smoke 19)
+                # alla. Pyoristetty loppu (EU_ROUND_S, EB_ROUND_S) kestaa 1-2 s: ilman ylarajaa keko tayttyi siina (esiuutto_smoke 19)
                 gc_approach = phase == 3 and not ramp_done and p5 >= target - EU_GC_RUN_MARGIN_BAR and \
                     utime.ticks_diff(t, gc_t) < EU_GC_APPROACH_MS * 1000
                 on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None
@@ -1437,20 +1444,20 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
     return (b_slots, b_gap)
 
 
-def _eu_ramp(base, r, target, s):
+def _eu_ramp(base, r, target, s, round_s):
     """Loppunoston asetusarvo ja sen nousunopeus, kun rampin alusta (paine base) on s sekuntia: suora r bar/s, ja viimeinen
-    EU_ROUND_BAR paraabelina, jonka nopeus laskee nollaan EU_ROUND_S:ssa. Kaanteen sisalta alkava ramppi jatkaa samaa kayraa."""
+    EU_ROUND_BAR paraabelina, jonka nopeus laskee nollaan round_s:ssa. Kaanteen sisalta alkava ramppi jatkaa samaa kayraa."""
     import math
     left = target - base
     if left <= 0.0: return target, 0.0
     if left > EU_ROUND_BAR:
         s1 = (left - EU_ROUND_BAR) / r
         if s < s1: return base + r * s, r
-        x = 1.0 - (s - s1) / EU_ROUND_S
+        x = 1.0 - (s - s1) / round_s
     else:
-        x = math.sqrt(left / EU_ROUND_BAR) - s / EU_ROUND_S
+        x = math.sqrt(left / EU_ROUND_BAR) - s / round_s
     if x <= 0.0: return target, 0.0
-    return target - EU_ROUND_BAR * x * x, 2.0 * EU_ROUND_BAR / EU_ROUND_S * x
+    return target - EU_ROUND_BAR * x * x, 2.0 * EU_ROUND_BAR / round_s * x
 
 
 def _eu_after_rise(p5, rate, coast, dly):
