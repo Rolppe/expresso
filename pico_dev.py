@@ -44,6 +44,9 @@ Usage:
   pico_dev.py flash <MANIFEST.json>     write the manifest's files from its folder over the serial link:
                                         devsafe, changed files to <name>.new and SHA-256 checked, then
                                         renamed, full verify, reset (VERIFIED n/n, FLASH_OK/FLASH_FAIL)
+                                        needs brew=0 pend=0 in the last DIAG_HB of the DIAGNET log
+                                        (PICO_DIAG_HOST = ssh host of the collector, unset = this machine);
+                                        --force passes a missing or old DIAG_HB, never a running shot
   pico_dev.py mpy <MANIFEST.json> <out>  precompile the manifest's .py files (not boot.py, main.py) with
                                         mpy-cross (MPY_CROSS or mpy-cross on PATH, must emit mpy v6) into
                                         <out>, copy the rest, write <out>/MANIFEST.json; flash of that
@@ -68,6 +71,7 @@ palvelin do not see each other.
 Source of truth: pico_dev.py in this repository.
 """
 import base64
+import datetime
 import fcntl
 import glob
 import hashlib
@@ -802,6 +806,7 @@ def shadowed(manifest):
 
 POST_RESET_S = 60       # deadline for the post-reset reconnect + verify
 POST_RESET_WAIT_S = 4   # the Pico needs a moment to come back after machine.reset()
+DIAG_HB_MAX_AGE_S = 130 # two DIAG_HB periods; an older line does not tell the current state
 FLASH_CHUNK = 1024      # bytes per raw REPL exec; every exec feeds the 8 s watchdog
 
 
@@ -824,6 +829,37 @@ def git_flash_warnings(base):
     if dirty:
         warns.append('dirty tree under %s: %d path(s)' % (base, len(dirty.splitlines())))
     return head, warns
+
+
+def diag_tail():
+    # Last lines of the newest DIAGNET day log plus the log host's clock: (epoch, text). PICO_DIAG_HOST is the ssh host
+    # that runs diagnet/keraaja.py; unset = this machine. shot-*.log files are copies, so only the day logs match.
+    script = ('f=$(ls -t ~/.local/state/expresso-diag/[0-9]*.log 2>/dev/null | head -n 1); date +%s; '
+              '[ -n "$f" ] && tail -n 4000 "$f"')
+    host = os.environ.get('PICO_DIAG_HOST')
+    argv = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', host, script] if host else ['sh', '-c', script]
+    try:
+        out = subprocess.run(argv, capture_output=True, timeout=30).stdout.decode('utf-8', 'replace')
+        now, _, text = out.partition('\n')
+        return int(now), text
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return 0, ''
+
+
+def shot_state(now, text):
+    # State from the last DIAG_HB (every 60 s and at a shot start/end): 'idle', 'busy' or 'unknown', with the reason.
+    hbs = [l for l in text.splitlines() if ' DIAG_HB ' in l]
+    if not hbs:
+        return 'unknown', 'no DIAG_HB in the DIAGNET log (set PICO_DIAG_HOST to the ssh host of the collector)'
+    m = re.search(r'^(\S+) .* brew=(\d+) pend=(\d+)', hbs[-1])
+    try:
+        age = now - datetime.datetime.fromisoformat(m.group(1)).timestamp()
+    except (AttributeError, ValueError):
+        return 'unknown', 'last DIAG_HB unreadable: %s' % hbs[-1][:120]
+    what = 'brew=%s pend=%s, %d s old' % (m.group(2), m.group(3), age)
+    if age > DIAG_HB_MAX_AGE_S:
+        return 'unknown', 'last DIAG_HB too old: ' + what
+    return ('idle' if m.group(2) == m.group(3) == '0' else 'busy'), what
 
 
 def reconnect_verify(manifest, results, seconds=POST_RESET_S):
@@ -881,6 +917,13 @@ def flash(manifest_path, force=False):
         print('FLASH_WARN %s' % w)
     if warns and not force:
         print('FLASH_FAIL warnings above; rerun with --force to flash anyway')
+        return False
+    # Last step before the link: Ctrl-C would cut a running shot or lose a shot log not yet sent (V-4966).
+    # --force passes only an unknown state (crashed firmware sends no DIAG_HB), never a busy one.
+    shot, why = shot_state(*diag_tail())
+    print('FLASH_SHOT_STATE %s: %s' % (shot, why))
+    if shot == 'busy' or (shot == 'unknown' and not force):
+        print('FLASH_FAIL needs brew=0 pend=0%s' % ('' if shot == 'busy' else '; --force if the firmware is down'))
         return False
     link = Link()
     link.enter_devsafe()

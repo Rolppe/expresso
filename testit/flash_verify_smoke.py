@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Smoke test for pico_dev.flash post-reset verify, verify log and git guard. Mock link: no device, no network."""
+import datetime
 import glob
 import hashlib
 import json
@@ -50,6 +51,16 @@ pico_dev.Link = FakeLink
 pico_dev.pico_sha = fake_sha
 pico_dev.POST_RESET_WAIT_S = 0
 pico_dev.git_flash_warnings = lambda base: ('deadbeef', [])
+NOW = 1767080000
+
+
+def hb(brew, pend, age=10):
+    t = datetime.datetime.fromtimestamp(NOW - age, datetime.timezone.utc).isoformat(timespec='milliseconds')
+    return '%s d29b64c6 DIAG_HB up_s=9 rssi=-70 brew=%d pend=%d err=0\n' % (t, brew, pend)
+
+
+diag = {'text': hb(0, 0)}
+pico_dev.diag_tail = lambda: (NOW, diag['text'])
 time.sleep(0)
 before = set(glob.glob(os.path.join(HERE, 'flash-*-verify.log')))
 logs_dir_before = set(glob.glob(os.path.join(HERE, 'flash-*-verify.log')))
@@ -66,6 +77,22 @@ pico_dev.git_flash_warnings = lambda base: ('deadbeef', ['dirty'])
 state.update(sessions=0, post_hash=good)
 check('warning without --force blocks before link', pico_dev.flash(mpath) is False and state['sessions'] == 0)
 check('warning with --force proceeds', pico_dev.flash(mpath, True) is True)
+
+# V-4966: shot state from the last DIAG_HB, checked before the link opens
+def flash_with(text, force=False):
+    diag['text'] = text
+    state.update(sessions=0, post_hash=good)
+    return pico_dev.flash(mpath, force), state['sessions']
+
+
+pico_dev.git_flash_warnings = lambda base: ('deadbeef', [])
+check('brew=1 blocks before link, also with --force',
+      flash_with(hb(0, 0, 60) + hb(1, 0)) == (False, 0) and flash_with(hb(1, 0), True) == (False, 0))
+check('pend=1 blocks before link, also with --force',
+      flash_with(hb(0, 1)) == (False, 0) and flash_with(hb(0, 1), True) == (False, 0))
+check('last DIAG_HB decides', flash_with(hb(1, 0, 60) + hb(0, 0))[0] is True)
+check('old or missing DIAG_HB blocks', flash_with(hb(0, 0, 600)) == (False, 0) and flash_with('') == (False, 0))
+check('missing DIAG_HB with --force proceeds', flash_with('', True)[0] is True)
 
 # restore log file to its prior state
 if saved is None:
