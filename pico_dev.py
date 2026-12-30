@@ -78,6 +78,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -227,6 +228,21 @@ class LinkTimeout(RuntimeError):
         self.buf = buf
 
 
+def wake_port():
+    # Direct ssh to the Zero; a machine whose key may not open the port goes through PICO_DIAG_HOST.
+    ssh = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5']
+    wake = 'timeout 8 python3 -c "import serial; serial.Serial(\'/dev/hubi0\', 115200).close()"'
+    routes = [ssh + ['zero', wake]]
+    if os.environ.get('PICO_DIAG_HOST'):
+        routes.append(ssh + [os.environ['PICO_DIAG_HOST'], 'ssh -o BatchMode=yes zero ' + shlex.quote(wake)])
+    for route in routes:
+        try:
+            if subprocess.run(route, capture_output=True, timeout=15).returncode == 0:
+                return
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+
+
 class Link:
     def __init__(self):
         ensure_bridge()
@@ -253,12 +269,7 @@ class Link:
             # After every Pico re-enumeration the ser2net raw port passed nothing either way until
             # /dev/hubi0 was opened once directly on the Zero (seen three times 5.10.2026, after
             # flash resets). An open and close there is enough; failure here is not fatal.
-            try:
-                subprocess.run(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', 'zero',
-                                'timeout 8 python3 -c "import serial; serial.Serial(\'/dev/hubi0\', 115200).close()"'],
-                               capture_output=True, timeout=15)
-            except (subprocess.TimeoutExpired, OSError):
-                pass
+            wake_port()
         for attempt in range(10):
             try:
                 self.s = socket.create_connection((host, PORT), timeout=5)
@@ -376,8 +387,21 @@ class Link:
 
 def cmd(command, seconds=3.0):
     link = Link()
+    # The firmware answers an unknown command and does nothing else: proof that the link carries both ways
+    # before a command that may run the pump is sent.
+    link.send(b'CMD linkcheck\r\n')
+    try:
+        link.until(b'CMD_UNKNOWN linkcheck', 5)
+    except LinkTimeout:
+        # kortin_lupa.py (expresso-dev) reads this line: a command that was never sent does not use up its permit
+        print('CMD_NOT_SENT %s' % command, file=sys.stderr)
+        sys.exit(3)
     link.send(('CMD %s\r\n' % command).encode())
-    print(link.drain(seconds).decode('utf-8', 'replace'))
+    reply = link.drain(seconds).decode('utf-8', 'replace')
+    print(reply)
+    if 'CMD_OK ' + command not in reply:
+        print('CMD_NO_REPLY %s: sent, may have run; read the device log before a retry' % command, file=sys.stderr)
+        sys.exit(4)
 
 
 def capture(seconds, out_path=None, stop_marker=None, link=None):
