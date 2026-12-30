@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Smoke test for pico_dev.py lock and signal exit. No device, no network; never runs pico_dev.py as a CLI."""
+"""Smoke test for pico_dev.py lock, signal exit and argument check. No device, no network; the CLI runs of (e)
+happen while this test holds the lock, so a regression ends in PICO_BUSY and never reaches the link."""
 import os
 import re
 import signal
@@ -85,9 +86,29 @@ r_ = src.find("op != 'restore'", m)
 i_ = src.find('install_signal_exit()', m)
 check('d source order', m >= 0 and a >= 0 and w >= 0 and a < w and 0 <= r_ < i_)
 
+# (e)
+held = pico_dev.acquire_lock('test')
+
+
+def cli(*args):
+    r = subprocess.run([sys.executable, os.path.join(SRC_DIR, 'pico_dev.py')] + list(args),
+                       capture_output=True, text=True, timeout=20)
+    return r.returncode, r.stdout, r.stderr
+
+
+for args in (['--help'], ['verify', '--help'], ['flash', '-h'], ['shot', '30', '--help']):
+    rc, out, err = cli(*args)
+    check('e help %s' % ' '.join(args), rc == 0 and 'Usage:' in out and not err, 'rc=%s %s' % (rc, err[-80:]))
+for args in (['verify'], ['shot'], ['manifest'], ['restore'], ['shot', '--foo'], ['verify', os.path.join(TMP, 'none.json')]):
+    rc, out, err = cli(*args)
+    check('e bad %s' % ' '.join(args[:2]), rc == 1 and err.startswith('ARGS_BAD '), 'rc=%s %s' % (rc, err[-80:].strip()))
+rc, out, err = cli('verify', os.path.join(HERE, '..', 'pico_dev.py'))
+check('e good args reach the lock', rc != 0 and 'PICO_BUSY pid=' in err, 'rc=%s %s' % (rc, err[-80:].strip()))
+held.close()
+
 n = sum(results)
-if n == 4:
-    print('LUKKO_SMOKE OK 4/4')
+if n == len(results):
+    print('LUKKO_SMOKE OK %d/%d' % (n, n))
     sys.exit(0)
-print('LUKKO_SMOKE FAIL %d/4' % n)
+print('LUKKO_SMOKE FAIL %d/%d' % (n, len(results)))
 sys.exit(1)

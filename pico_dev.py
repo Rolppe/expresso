@@ -1117,10 +1117,28 @@ def main(op):
 
 OPS = ('safe', 'cmd', 'shot', 'hold', 'pcap', 'psweep', 'plen', 'pgap', 'vkello', 'vsweep', 'klamp', 'pstep', 'phold', 'capture', 'bootcap', 'watch',
        'verify', 'flash', 'manifest', 'watchdog-test', 'restore')
+NO_ARG_OPS = ('safe', 'watchdog-test')
+
+
+def args_error(op, args):
+    """Why this command line cannot run, or None. Runs before the lock, the charger and the link."""
+    if op in NO_ARG_OPS:
+        return None
+    if not args:
+        return '%s: argument missing' % op
+    if args[0].startswith('--'):
+        return '%s: unknown option %s' % (op, args[0])
+    if op in ('verify', 'flash') and not os.path.isfile(args[0]):
+        return '%s: no such manifest: %s' % (op, args[0])
+    return None
+
 
 if __name__ == '__main__':
     if len(sys.argv) < 2:
         sys.exit(__doc__)
+    if '-h' in sys.argv[1:] or '--help' in sys.argv[1:]:
+        print(__doc__)
+        sys.exit(0)
     op = sys.argv[1]
     if op == 'mpy' and len(sys.argv) > 3:
         sys.exit(0 if mpy(sys.argv[2], sys.argv[3]) else 1)
@@ -1130,6 +1148,9 @@ if __name__ == '__main__':
         sys.exit(0 if charger(sys.argv[2] == 'on') else 1)
     if op not in OPS:
         sys.exit(__doc__)
+    bad = args_error(op, sys.argv[2:])
+    if bad:
+        sys.exit('ARGS_BAD %s (pico_dev.py --help)' % bad)
     # shot/hold liittaisivat vanhaan lokiin (26.9. a2/b2 erotettiin kasin): kieltaydy ennen laturia ja yhteytta
     if op in ('shot', 'hold') and len(sys.argv) > 3 and os.path.exists(sys.argv[3]) and os.path.getsize(sys.argv[3]) > 0:
         sys.exit('LOG_EXISTS %s: loki on jo olemassa, %s ei liita siihen; anna uusi nimi' % (sys.argv[3], op))
