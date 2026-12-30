@@ -785,8 +785,8 @@ def mpy(manifest_path, out_dir):
     # take the Pico's heap at import. Entries without a local file (secrets.py) are kept as they are.
     # src and src_sha256 tie each file to the source it was built from; flash() refuses the set when they differ.
     # -march=armv7emsp: the Pico 2 W (RP2350); the flag only matters for native/viper code, of which there is none.
-    base = os.path.dirname(os.path.abspath(manifest_path))
-    out = os.path.abspath(out_dir)
+    base = os.path.dirname(os.path.realpath(manifest_path))
+    out = os.path.realpath(out_dir)
     if out == base:
         print('MPY_FAIL out is the source folder')
         return False
