@@ -928,6 +928,13 @@ def flash(manifest_path, force=False):
     manifest = json.load(open(manifest_path))
     base = os.path.dirname(os.path.abspath(manifest_path))
     entries = [e for e in manifest if not e.get('skipped')]
+    # A .py set compiles on the Pico at import and main.py dies in MemoryError at boot (V-4173, twice).
+    # Not a --force matter: such a set never boots.
+    raw = [e['name'] for e in entries if e['name'].endswith('.py') and os.path.exists(base + e['name'])
+           and e['name'] not in MPY_KEEP_PY + LOCAL_ONLY]
+    if raw:
+        print('FLASH_FAIL source set, not .mpy: %s (run: pico_dev.py mpy, flash pico-mpy/MANIFEST.json)' % ' '.join(raw))
+        return False
     for name in LOCAL_ONLY:
         if os.path.exists(base + name) and all(e['name'] != name for e in entries):
             entries.append({'name': name, 'sha256': local_sha(base + name), 'size': os.path.getsize(base + name)})

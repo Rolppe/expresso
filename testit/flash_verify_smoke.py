@@ -24,9 +24,9 @@ def check(name, ok):
 tmp = tempfile.mkdtemp()
 data = b'print(1)\n'
 good = hashlib.sha256(data).hexdigest()
-open(os.path.join(tmp, 'a.py'), 'wb').write(data)
+open(os.path.join(tmp, 'main.py'), 'wb').write(data)
 mpath = os.path.join(tmp, 'MANIFEST.json')
-json.dump([{'name': '/a.py', 'sha256': good, 'size': len(data)}], open(mpath, 'w'))
+json.dump([{'name': '/main.py', 'sha256': good, 'size': len(data)}], open(mpath, 'w'))
 
 state = {'sessions': 0, 'post_hash': good}
 
@@ -93,6 +93,16 @@ check('pend=1 blocks before link, also with --force',
 check('last DIAG_HB decides', flash_with(hb(1, 0, 60) + hb(0, 0))[0] is True)
 check('old or missing DIAG_HB blocks', flash_with(hb(0, 0, 600)) == (False, 0) and flash_with('') == (False, 0))
 check('missing DIAG_HB with --force proceeds', flash_with('', True)[0] is True)
+
+# V-4173: a .py source set never boots, so it is refused before the link, also with --force
+src = os.path.join(tmp, 'SRC.json')
+open(os.path.join(tmp, 'functions.py'), 'wb').write(data)
+with open(src, 'w') as f:
+    json.dump([{'name': n, 'sha256': good, 'size': len(data)} for n in ('/main.py', '/functions.py')], f)
+diag['text'] = hb(0, 0)
+state.update(sessions=0, post_hash=good)
+check('.py set blocks before link, also with --force',
+      pico_dev.flash(src) is False and pico_dev.flash(src, True) is False and state['sessions'] == 0)
 
 # restore log file to its prior state
 if saved is None:
