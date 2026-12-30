@@ -66,6 +66,14 @@ for seed in range(1, 9):
     c, err, g = aja(lasku, 4.9, s=25, seed=seed, bar_s=4.2, heikko=(0.03, 0.12))
     p.append(ka(err, 12, 25) - ka(err, 2, 4.9))
 ok('heikko vareily, viive lyhenee 3 ms: siirtyma alle 1 ms', max(map(abs, p)) < 1000, 'ka %.0f, suurin %.0f us' % (sum(p) / 8, max(map(abs, p))))
+# Laiteajo 30.12.2026 klo 12.36: vareily heikkenee 0,026 bariin ja iskuviive lyhenee 13,9 -> 10,4 ms. Kohinaikkunat
+# eivat saa lukita porttia kiinni (z^2-portilla suurin siirtyma yli 3 ms).
+hyppy = lambda t: 13900 if t < 16.5 else 10400
+p = []
+for seed in range(16):
+    c, err, g = aja(hyppy, 9, s=30, seed=seed, bar_s=4.2, heikko=(0.026, 0.16))
+    p.append(ka(err, 21.5, 30) - ka(err, 2, 8.5))
+ok('heikko vareily 0,026 bar, viive hyppaa 3,5 ms: siirtyma alle 1,5 ms', max(map(abs, p)) < 1500, 'ka %.0f, suurin %.0f us' % (sum(p) / 16, max(map(abs, p))))
 # Pelkka kohina ilman vareilya: heikko ikkuna ei saa vieda kelloa
 p = []
 for seed in range(1, 9):
@@ -75,6 +83,19 @@ ok('pelkka kohina: siirtyma alle 2,5 ms', max(map(abs, p)) < 2500, 'suurin %.0f 
 # Heikko vareily ilman opittua viivetta ei ohjaa kelloa
 c, err, g = aja(13200, 0, s=5, heikko=(0.03, 0.01))
 ok('heikko vareily ilman oppia: ei paivitysta', c.lag_n == 0 and c.iq_ok_t is None and c.last_g == -2, 'g=%d' % c.last_g)
+# Portti ei lukkiudu: kello 3,5 ms sivussa, yhtenainen heikko vareily -> ikkunat paivittavat; satunnainen suunta -> eivat
+def heikot(vaihe):
+    c = vk.Verkkokello(0); c.lag_n = 20; c.hk_c = c.hk_s = 0.0; g = []; t = 0
+    for k in range(40):
+        c.iq_start(t); f = vaihe(k)
+        while not c.iq_ready(t):
+            c.iq_add(t, 8.5 + 0.03 * math.cos(2 * math.pi * (t - vk.LAG_US - f) / vk.T_START)); t += 1000
+        c.iq_close(t); g.append(c.last_g)
+    return g
+g = heikot(lambda k: 3500)
+ok('kello 3,5 ms sivussa: heikko portti aukeaa', set(g[10:]) == {5}, '%d/40' % g.count(5))
+rnd = random.Random(1); g = heikot(lambda k: rnd.uniform(0, vk.T_START))
+ok('satunnainen vaihe: heikko portti kiinni', g.count(5) <= 4, '%d/40' % g.count(5))
 # Kalibrointiportti: alle P_ISKU_MIN_BAR ja gap-isku eivat opeta eivatka paivita
 c, err, g = aja(13200, 15, s=5, bar=5.0)
 ok('5 bar: ei oppia', set(g) == {3} and getattr(c, 'lag_n', 0) == 0)
