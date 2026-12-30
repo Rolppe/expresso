@@ -3551,6 +3551,7 @@ KURI_SKIP_US = 2000          # raskas tyo vain ajallaan olleen paatoksen jalkeen
 KSWP_NOLOCK_MS = 15000       # kswp: ei lukitusta tassa ajassa -> ajo paattyy (askelajastin alkaa vasta lukituksesta)
 KSWP_OPPI_N = 13             # V-3601: harvempi askel alkaa vasta, kun iskuviive on opittu; siihen asti kuvio kay talla tahdilla
 #                              (tasavali 12,5/s). 30.12.2026 kswp:20:4: vareily loppui 5,8 barissa ennen oppia (lagn=0), kello jai vapaaksi
+KSWP_OPPI_ISKUT = 4          # harva askel alkaa vasta, kun viive on opittu nain monesta iskusta (yhden iskun virhe 1,7 ms, neljan puolet; V-3601)
 KSWP_CEIL_BAR = 8.5          # kswp: ei iskua, kun jakson raakahuippu >= tama (kayttaja 17.12.2026, MATRIISI.md M3b2: 9 barin
                              # kahvaa vasten 12/s nosti paineen 11,02 bariin -> overpressure; M1a: 50/s iskupiikki ylitti
                              # 9,5:n katon ennen pysahtymista -> 8,5). PCAP_OVER_BAR 11,0 alapuolella.
@@ -3597,11 +3598,11 @@ def _kuri_on(j, rate):
 
 def _kuri_steps(steps, ks, start, phase_ok, lag_n, utime):
     """kswp-askelajastin (molemmat polut). ks = [rate, j, step_i, step_t0, step_end, KSWP_STEP-rivit]. Askelajastin alkaa
-    lukituksesta, ja jos jokin askel on harvempi kuin KSWP_OPPI_N, vasta kun iskuviive on opittu (lag_n > 0); siihen
+    lukituksesta, ja jos jokin askel on harvempi kuin KSWP_OPPI_N, vasta kun iskuviive on opittu (KSWP_OPPI_ISKUT iskua); siihen
     asti ks[0] = KSWP_OPPI_N. Uusi rate koskee ensimmaista viela kirjoittamatonta kohtaa (j nollataan). Palauttaa reasonin tai None."""
     now_ms = utime.ticks_ms()
     if ks[3] is None:
-        oppi = not lag_n and min(s[0] for s in steps) < KSWP_OPPI_N
+        oppi = lag_n < KSWP_OPPI_ISKUT and min(s[0] for s in steps) < KSWP_OPPI_N
         if phase_ok and not oppi:
             ks[3] = now_ms
         elif utime.ticks_diff(now_ms, start) > KSWP_NOLOCK_MS:

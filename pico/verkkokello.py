@@ -68,6 +68,11 @@ IQ_TUORE_US = 500000    # IQ ohjaa kelloa, kun viimeisesta hyvaksytysta ikkunast
 # Viive opitaan vain, kun viimeinen IQ-ikkuna vahvisti kellon (|z| <= R_ISKU_SD_US, yhden iskun virhe). Tayden tehon
 # paineennousu vuotaa ikkunaan (amp 0,12-0,13) ja siirsi kelloa 7 ms; heti sen jalkeen opittu viive oli 3 ms vaarin
 # (kswp_smoke 11, 30.12.2026). IQ ohjaa kelloa silloinkin: isku ei paivita eika opeta.
+# Hidas paineennousu (kswp 30.12.2026 klo 17.53): 7 bar ylittyi 2,4 s viimeisen IQ-ikkunan jalkeen, viivetta ei opittu, ja
+# iskut siirsivat kelloa vakiolla RISE_LAG_US noin 4 ms. Siksi oppi jatkuu IQ:n loputtua LAG_N_OPPI iskuun asti, kunhan
+# viimeinen ikkuna vahvisti kellon ja kellon oma sd on enintaan yhden iskun virhe. Simulaatio (24 siementa/tapaus):
+# virhe -4,1 ms -> alle 0,6 ms, yli 3 ms 24/24 -> 0/24 (V3601-oppi-hidas-nousu-sim.py).
+LAG_N_OPPI = 16
 LAG_ALPHA = 1 / 64      # liukuvan keskiarvon paino, kun iskuja on yli 64 (viive seuraa painetta)
 
 _TAB_N = 256
@@ -240,13 +245,15 @@ class Verkkokello:
 
     def isku(self, t_on, t_rise, p, gap=False):
         """Kuvion iskusta: z = (t_rise - viive) - edge(t_on) modulo T (puoliaalto: yksi aktiivinen nollakohta
-        jaksossa). viive = self.lag: opittu, tai RISE_LAG_US ennen ensimmaista oppia. Kun IQ ohjaa kelloa, isku vain
-        opettaa viiveen. Muuten paineportti kuten IQ-ikkunalla (amplitudiportti ei: IQ-amp 9 barissa = kohina) ja
+        jaksossa). viive = self.lag: opittu, tai RISE_LAG_US ennen ensimmaista oppia. Kun IQ ohjaa kelloa tai oppi on kesken
+        (LAG_N_OPPI), isku vain opettaa viiveen. Muuten paineportti kuten IQ-ikkunalla (amplitudiportti ei: IQ-amp 9 barissa = kohina) ja
         poikkeamaportti: |z| > R_ISKU_GATE sd ei paivita (nousun tunnistus vareilysta heiluttaisi kelloa).
         Palauttaa (z, g), g 0 = paivitti, 1 = poikkeamaportti hylkasi, 2 = paineportti hylkasi, 3 = kalibroinnin
         ulkopuolella (gap-isku tai p < P_ISKU_MIN_BAR; ei koske paineportin viitetta), 4 = opetti viiveen."""
         cal = not gap and p >= P_ISKU_MIN_BAR
-        opi = cal and self.iq_ok_t is not None and utime.ticks_diff(t_on, self.iq_ok_t) <= IQ_TUORE_US
+        opi = cal and self.iq_ok_t is not None and (
+            utime.ticks_diff(t_on, self.iq_ok_t) <= IQ_TUORE_US
+            or (self.lag_n < LAG_N_OPPI and self.iq_vahv and self.sd_us(t_on) <= R_ISKU_SD_US))
         z = utime.ticks_diff(t_rise, self.edge(t_on)) - self.lag
         z -= self.T * round(z / self.T)
         if not cal: return z, 3
@@ -258,6 +265,7 @@ class Verkkokello:
         if not self.pgate(p): return z, 2
         if abs(z) > R_ISKU_GATE * R_ISKU_SD_US: return z, 1
         self.update(t_on, z, R_ISKU_SD_US * R_ISKU_SD_US)
+        self.iq_vahv = False    # kello seuraa nyt viivetta: ei kelpaa opettajaksi ennen uutta IQ-ikkunaa
         return z, 0
 
     def iq_close(self, t, learn=True, heikko=True):

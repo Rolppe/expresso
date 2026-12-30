@@ -40,6 +40,16 @@ def ka(err, a, b):
     return sum(x) / len(x)
 
 
+# Hidas paineennousu (kswp 30.12.2026 klo 17.53): 7 bar vasta 2,4 s IQ:n loppumisen jalkeen; ennen lag_n = 0 ja siirtyma -4 ms.
+for d in (13200, 15300, 18826):
+    c, err, g = aja(d, 6.2, s=20, bar_s=8.6, heikko=(0.005, 0.01))
+    siirto = ka(err, 12, 20) - ka(err, 4, 6)
+    ok('hidas nousu, viive %d: oppi tuli ja siirtyma alle 2 ms' % d, c.lag_n >= 4 and abs(siirto) < 2000, 'lagn=%d %.0f us' % (c.lag_n, siirto))
+# IQ loppunut liian kauan sitten: kello ei enaa kelpaa opettajaksi, ei myoskaan sen jalkeen, kun iskut ovat
+# pienentaneet sen sd:n vakioviiveella.
+c, err, g = aja(15300, 6.2, s=20, bar_s=14)
+ok('oppi ei ala epavarmalla kellolla', c.lag_n == 0, 'lagn=%d' % c.lag_n)
+
 for d in (13200, 18826):
     c, err, g = aja(d, 15)
     siirto = ka(err, 25, 40) - ka(err, 8, 15)
@@ -57,7 +67,7 @@ for bar_s in (9.6, 9.9, 10.2):
     for seed in range(1, 9):
         c, err, g = aja(13200, 9.9, seed=seed, bar_s=bar_s)
         p.append(abs(ka(err, 25, 40) - ka(err, 5, 9)))
-    ok('vahan oppia (viimeisin lag_n=%d): siirtyma alle 2,5 ms' % c.lag_n, 0 < c.lag_n < 16 and max(p) < 2500, 'suurin %.0f us' % max(p))
+    ok('vahan oppia (viimeisin lag_n=%d): siirtyma alle 2,5 ms' % c.lag_n, 0 < c.lag_n <= vk.LAG_N_OPPI and max(p) < 2500, 'suurin %.0f us' % max(p))
 # Heikko vareily (V-3601, 30.12.2026): viive opitaan 15,3 ms:ksi nousevassa paineessa ja lyhenee 12,3 ms:iin vahvan
 # vareilyn loputtua. Heikko ikkuna ohjaa kelloa, joten opittu viive ei siirra sita. Kohina 0,12 bar = laitteen z-hajonta.
 lasku = lambda t: 15300 if t < 5 else 12300 if t > 8 else 15300 - 1000 * (t - 5)
