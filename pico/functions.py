@@ -341,6 +341,10 @@ EB_KP, EB_KI_X = 0.2, 3.0    # P ja integraalin kerroin (EU_KI x tama) vaiheissa
                              # tarve 0,3 -> 0,6 -> 0,2 askeleena, kohina, 6 siementa): kaistalle +-0,3 bar KI x 1: 1,5-1,6 s,
                              # x 2: 0,8-0,9, x 3: 0,6, x 4: 0,5 s; pidon sd 0,095 / 0,093 / 0,105 / 0,110. KP 0,3-0,5 heiluttaa
                              # (sd 0,16-0,20, notkahdus pidon alussa -0,9...-1,1): iskun vahvistus 8 barissa ~3 x 2,5 barin
+EB_PI_G0, EB_PI_G1 = 20.0, 24.0  # P ja I pidossa katkaisun G:n mukaan: G0:aan asti EB_KP ja EB_KI_X, G1:sta puolet, valilla
+                             # suoraan. Uuttoasennossa isku on ~1 bar ja tayden vahvistuksen pito heiluu: laite 5b5bd14 G 25,7,
+                             # piikit 11,6-11,9 bar; testit/vaimennus_malli.py, viive 40 ms: pidon sd 0,45 -> 0,23. Kaannon malli
+                             # G 19,4, loiva lasku 11-13: puolitettuna kaanto kesti yli 1,0 s (TILAUS-C). D x 3 pahensi (sd 0,95)
 EB_GC_RISE_FRAC = 0.5        # vaiheen 3 taydella nousulla keruu vain nousun alkupuoliskolla (rele paalla joka tapauksessa,
                              # kuten vaihe 1): kaukana katkaisusta, ettei pysahdys osu katkaisuun
 # Kello (kayttajan valinta a 27.9.2026: lukitus vaiheen 3 nousussa). Taydella pumpulla nousevan paineen vareilyn viive
@@ -1005,6 +1009,8 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     ramp_ff = min(EU_RAMP_FF_MAX, ramp_r / g) if g > 0.0 else 0.0
                     g_cut = g
                     if g > 0.0: kd, kd_h = min(EU_KD, EU_KD_G / g), min(EU_KD, EU_KD_G_HOLD / g)
+                    pi = 1.0 - 0.5 * min(1.0, max(0.0, (g - EB_PI_G0) / (EB_PI_G1 - EB_PI_G0)))
+                    kp_n, ki_n = EB_KP * pi, EB_KI_X * pi
                     out.append('EB_CUT t_ms=%d p=%.2f rate=%.2f coast_s=%.3f pred=%.2f g=%.2f ff=%.2f tau=%.2f' % (
                         utime.ticks_diff(t, t0) // 1000, p5, rate, coast_c, p5 + rate * coast_c, g, ff, tau_c))
                 ds = phase == 2 or phase == 4 or (phase == 3 and cut_t is not None)
