@@ -259,14 +259,16 @@ def main():
 
     # 11. Oppi ensin, sitten harva (V-3601, laiteajo kswp:20:4 30.12.2026): askel alle KSWP_OPPI_N alkaa vasta, kun
     # iskuviive on opittu; siihen asti tasavali 12,5/s. Molemmat polut (c1x = laitteen oletus).
-    def oppi_run(c1x, tau, steps, iq_max=None):
-        bd = K.Bd(rate=0, phi_us=7300.0, delta=0.3, tau=tau)
+    def oppi_run(c1x, tau, steps, iq_max=None, pcap=None):
+        # isku nostaa paineen 16,85 ms kellon reunasta (suotimen alkuarvo, laite 13-20 ms); reuna = nollakohta - 10 ms
+        bd = K.Bd(rate=0, phi_us=7300.0, delta=0.3, tau=tau, lag_us=6850)
+        bd.plant.pulse = True
         if c1x: bd.temperature_sensor, bd.eu_c1x = E.C1Exec(), 1
         if iq_max is not None:    # vareily loppuu paineessa iq_max (laite: 5,8 bar)
             pl = type(bd.plant)
             bd.plant.__class__ = type('PlantIq', (pl,), {'ripple': property(
                 lambda s: 0.0 if s.p > iq_max else E.RIPPLE_AMP, lambda s, v: None)})
-        txt, t0 = run_steps(bd, steps, stall_hz=0.0, gc=False)
+        txt, t0 = run_steps(bd, steps, stall_hz=0.0, gc=False, pcap=pcap)
         st = [(t - t0) / 1000.0 for t in bd.plant.stroke_times]
         return txt, st, int(re.search(r' lagn=(\d+)', txt).group(1)), E.field(txt, 'KURI_END', 'reason'), bd
 
@@ -293,6 +295,8 @@ def main():
               why in ('kswp_nolag', 'kswp_nolock') and lagn == 0 and not step_lines(txt), (why, lagn, step_lines(txt)))
 
     # 12. Heikko ikkuna ei paivita kelloa harvassa kuviossa (V-3601): iq_close saa heikko=False vain askeleessa alle KSWP_OPPI_N
+    # pcap 11: pulssin huippu on 1,27 bar (sini 1,05, sama perusaalto), joten 25/s kattosaadolla kay raakana 10,0-10,1 barissa;
+    # kohta mittaa kellon portin, ylipainesuoja testataan kohdissa 9 ja 10
     VK = E.verkkokello.Verkkokello
     orig = VK.iq_close
     for c1x in (0, 1):
@@ -303,7 +307,7 @@ def main():
                 return orig(self, t, learn, heikko)
             VK.iq_close = vakoilu
             try:
-                txt, st, lagn, why, bd = oppi_run(c1x, 2.4, [(rate, 6000)])
+                txt, st, lagn, why, bd = oppi_run(c1x, 2.4, [(rate, 6000)], pcap=F.PCAP_OVER_MAX_BAR)
             finally:
                 VK.iq_close = orig
             check('12 c1x=%d: %d/s -> heikko=%s askeleen aikana' % (c1x, rate, odotus),

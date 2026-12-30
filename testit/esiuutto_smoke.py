@@ -144,6 +144,8 @@ class Plant:
         self.pump, self.delta, self.tau, self.lag = pump, delta, tau, lag_us
         # ripple: anturin iskuaaltoilun amplitudi (None = RIPPLE_AMP, 0 = ei aaltoilua; K7-tuplaus-mittari)
         self.ripple = RIPPLE_AMP if ripple is None else ripple
+        # pulse: vareily on iskun paineaalto, joka alkaa iskun paineaskeleesta (_pulse); False = sini johtavalla puolijaksolla
+        self.pulse = False
         # c0: 8 barin malli (EXPRESSO-UUTTO-8BAR, testit/uutto8_sovitus.py). Jousto C(p) = c0 + 1/(1 + p)^2 (vakio + kaasu/
         # p_abs^2), kappa = C(p) / C(2,5): isku = delta / kappa ja vuodon aikavakio = tau x kappa, eli delta ja tau ovat
         # 2,5 barin arvot ja pidon tarve p / (50 delta tau) (jousto supistuu pois). c0 = None: vanha malli ennallaan.
@@ -240,10 +242,21 @@ class Plant:
             self.pf += self.delta_f
         self._leak(t - self.last); self.last = t
 
+    def _pulse(self, now):
+        """Puolisinipulssi iskun paineaskeleesta alkaen (V-3601). Perusaallon huippu ja amplitudi ovat samat kuin sinimallissa,
+        joten kellon LAG_US patee. Sinimallissa aalto hyppaa puolijakson reunoilla, ja nousun tunnistus loysi hypyn 0 tai
+        10 ms:ssa eika iskua, joten iskuviivetta ei voinut oppia oikein."""
+        T = 2 * HALF_US
+        w = 2 * (RIPPLE_SHIFT_US + T / 4 - self.lag) / T
+        a = self.ripple * 0.5 / (4 * w / math.pi * math.cos(math.pi * w) / (1 - 4 * w * w))
+        xs = [(now - tz - self.lag) / (w * T) for tz in self.stroke_times[-2:]]
+        return sum(a * math.sin(math.pi * x) for x in xs if 0 <= x < 1)
+
     def bar(self, now):
         self.advance(now)
         ph = (now - self.phi) / (2 * HALF_US)
-        rip = self.ripple * math.sin(2 * math.pi * (ph - RIPPLE_SHIFT_US / (2 * HALF_US))) if (self.eff and self.k % 2 == 1) else 0.0
+        if self.pulse: rip = self._pulse(now)
+        else: rip = self.ripple * math.sin(2 * math.pi * (ph - RIPPLE_SHIFT_US / (2 * HALF_US))) if (self.eff and self.k % 2 == 1) else 0.0
         return self.p + self.pf + rip + self.cn + random.gauss(0.0, self.noise)
 
 

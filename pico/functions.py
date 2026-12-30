@@ -3551,7 +3551,6 @@ KURI_SKIP_US = 2000          # raskas tyo vain ajallaan olleen paatoksen jalkeen
 KSWP_NOLOCK_MS = 15000       # kswp: ei lukitusta tassa ajassa -> ajo paattyy (askelajastin alkaa vasta lukituksesta)
 KSWP_OPPI_N = 13             # V-3601: harvempi askel alkaa vasta, kun iskuviive on opittu; siihen asti kuvio kay talla tahdilla
 #                              (tasavali 12,5/s). 30.12.2026 kswp:20:4: vareily loppui 5,8 barissa ennen oppia (lagn=0), kello jai vapaaksi
-KSWP_OPPI_ISKUT = 4          # harva askel alkaa vasta, kun viive on opittu nain monesta iskusta (yhden iskun virhe 1,7 ms, neljan puolet; V-3601)
 KSWP_CEIL_BAR = 8.5          # kswp: ei iskua, kun jakson raakahuippu >= tama (kayttaja 17.12.2026, MATRIISI.md M3b2: 9 barin
                              # kahvaa vasten 12/s nosti paineen 11,02 bariin -> overpressure; M1a: 50/s iskupiikki ylitti
                              # 9,5:n katon ennen pysahtymista -> 8,5). PCAP_OVER_BAR 11,0 alapuolella.
@@ -3562,7 +3561,7 @@ KURI_FULL_MS = 3000          # ... tai taytta tehoa on ajettu nain kauan (kahva 
 
 # Viiveloki (K7 iskuoppi vaihe 2, kayttaja 15.12.2026): kuvion iskun rele-hetki t_on -> paineen nousun alku. Kun kello on
 # lukittu (sd < RL_SD_US), ikkunasta t_on+RL_WIN0_US..RL_WIN1_US haetaan ensimmainen nayte > ikkunan pohja + RL_RISE_BAR
-# (~3x kohinan max 0,046). rlag = nousu - clock.edge(t_on): mediaani = RISE_LAG_US, hajonta = kellon paivityksen r.
+# (~3x kohinan max 0,046). rlag = nousu - clock.edge(t_on): mediaani = iskuviive (clock.lag), hajonta = kellon paivityksen r.
 RL_SD_US = 1000
 RL_WIN0_US = 5000
 RL_WIN1_US = 60000
@@ -3596,13 +3595,13 @@ def _kuri_on(j, rate):
     return (j + 1) * rate // KURI_CYCLES > j * rate // KURI_CYCLES
 
 
-def _kuri_steps(steps, ks, start, phase_ok, lag_n, utime):
+def _kuri_steps(steps, ks, start, phase_ok, lag_ok, utime):
     """kswp-askelajastin (molemmat polut). ks = [rate, j, step_i, step_t0, step_end, KSWP_STEP-rivit]. Askelajastin alkaa
-    lukituksesta, ja jos jokin askel on harvempi kuin KSWP_OPPI_N, vasta kun iskuviive on opittu (KSWP_OPPI_ISKUT iskua); siihen
+    lukituksesta, ja jos jokin askel on harvempi kuin KSWP_OPPI_N, vasta kun iskuviive tunnetaan (clock.lag_ok()); siihen
     asti ks[0] = KSWP_OPPI_N. Uusi rate koskee ensimmaista viela kirjoittamatonta kohtaa (j nollataan). Palauttaa reasonin tai None."""
     now_ms = utime.ticks_ms()
     if ks[3] is None:
-        oppi = lag_n < KSWP_OPPI_ISKUT and min(s[0] for s in steps) < KSWP_OPPI_N
+        oppi = not lag_ok and min(s[0] for s in steps) < KSWP_OPPI_N
         if phase_ok and not oppi:
             ks[3] = now_ms
         elif utime.ticks_diff(now_ms, start) > KSWP_NOLOCK_MS:
@@ -3850,7 +3849,7 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                         rl_log = sd_t < RL_SD_US
                     # Seuraavan kohdan paatos: askeleet, sitten kuvio lukituksen jalkeen (ennen sita taysi sykli)
                     if steps:
-                        r = _kuri_steps(steps, ks, start, phase_ok, clock.lag_n, utime)
+                        r = _kuri_steps(steps, ks, start, phase_ok, clock.lag_ok(), utime)
                         if not c1x:
                             for ln in ks[5]: print(ln)
                             del ks[5][:]
@@ -3923,7 +3922,6 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
                                 g = clock.isku(rl_t, tq, bar, rl_g)[1]
                                 if g == 0: rl_lrn += 1
                                 elif g == 3: rl_cal += 1
-                                elif g == 4: pass          # opetti viiveen (clock.lag_n)
                                 else: rl_pg += 1
                                 rl_t = None
             if stop0: reason = stop0
@@ -3973,10 +3971,11 @@ async def throttle_set_run(brew_data, utime, asyncio, pump_ratio_calculator, swi
     # V-3601: Tavg_us = saman ajon keskijakso: lukitus- ja viimeisen lasketun reunan vali / jaksojen maara. Kellon vaihe
     # korjautuu mittauksista, joten keskiarvo on riippumaton vertailu T_us:lle (EB_END2 oli eri ajosta). 0 = lukitus alle 1 s.
     Tavg_us = Tavg_dt / Tavg_n if Tavg_n else 0.0
-    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d isku_cal=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d logn=%d lagn=%d lag=%d z=' % (
+    print('KURI_RLAG med=%d sd=%d n=%d gmed=%d gsd=%d gn=%d miss=%d isku_lrn=%d isku_pg=%d isku_cal=%d mf=%d/%d T_us=%.3f T0_us=%.3f Tavg_us=%.3f Tavg_n=%d traja=%d logn=%d lagn=%d lag=%d lagsd=%d z=' % (
         rlm, rls, rln, gm, gs, gn, rl_miss, rl_lrn, rl_pg, rl_cal, mf0, mf1, clock.T if clock is not None else 0.0, T0_us,
         Tavg_us, Tavg_n, clock.traja if clock is not None else 0, rl_n,
-        clock.lag_n if clock is not None else 0, clock.lag if clock is not None else 0), end='')
+        clock.lag_n if clock is not None else 0, clock.lag if clock is not None else 0,
+        clock.lag_sd() if clock is not None else 0), end='')
     for i, x in enumerate(rl_z):
         print(',%d' % x if i else '%d' % x, end='')
     print(' zg=', end='')

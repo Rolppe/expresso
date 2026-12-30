@@ -45,21 +45,26 @@ for d in (13200, 15300, 18826):
     c, err, g = aja(d, 6.2, s=20, bar_s=8.6, heikko=(0.005, 0.01))
     siirto = ka(err, 12, 20) - ka(err, 4, 6)
     ok('hidas nousu, viive %d: oppi tuli ja siirtyma alle 2 ms' % d, c.lag_n >= 4 and abs(siirto) < 2000, 'lagn=%d %.0f us' % (c.lag_n, siirto))
-# IQ loppunut liian kauan sitten: kello ei enaa kelpaa opettajaksi, ei myoskaan sen jalkeen, kun iskut ovat
-# pienentaneet sen sd:n vakioviiveella.
-c, err, g = aja(15300, 6.2, s=20, bar_s=14)
-ok('oppi ei ala epavarmalla kellolla', c.lag_n == 0, 'lagn=%d' % c.lag_n)
+# IQ loppunut 7,8 s ennen ensimmaista iskua: kello on epavarma, ja suotimen ilmoittama viiveen sd kattaa viiveen virheen
+# (harvan askeleen ehto lukee sita, lag_ok).
+for d in (13200, 15300, 18826):
+    p = []
+    for seed in range(1, 9):
+        c, err, g = aja(d, 6.2, s=20, bar_s=14, seed=seed)
+        p.append(abs(c.lag - d) / c.lag_sd())
+    ok('epavarma kello, viive %d: viiveen virhe alle 3 sd' % d, max(p) < 3, 'suurin %.1f sd, sd %.0f us' % (max(p), c.lag_sd()))
 
 for d in (13200, 18826):
     c, err, g = aja(d, 15)
     siirto = ka(err, 25, 40) - ka(err, 8, 15)
     ok('viive %d: siirtyma IQ:n loputtua alle 1 ms' % d, abs(siirto) < 1000, '%.0f us' % siirto)
-    ok('viive %d: opittu viive' % d, abs(getattr(c, 'lag', vk.RISE_LAG_US) - d) < 800, '%.0f' % getattr(c, 'lag', 0))
-    ok('viive %d: opettaa IQ:n aikana, paivittaa sen jalkeen' % d, g[100] == 4 and g[-50:].count(0) > 45)
+    ok('viive %d: opittu viive' % d, abs(c.lag - d) < 800, '%.0f' % c.lag)
+    ok('viive %d: iskut paivittavat IQ:n aikana ja sen jalkeen' % d, g[80:130].count(0) > 45 and g[-50:].count(0) > 45,
+       '%d/50, %d/50' % (g[80:130].count(0), g[-50:].count(0)))
 
-# IQ ei ala lainkaan: ei oppia, vakio kaytossa
+# IQ ei ala lainkaan: isku mittaa vain vaiheen ja viiveen summan, joten viive jaa epavarmaksi eika harva askel ala
 c, err, g = aja(18826, 0)
-ok('ei IQ:ta: vakioviive', c.lag_n == 0 and c.lag == vk.RISE_LAG_US, 'lag_n=%d' % c.lag_n)
+ok('ei IQ:ta: viive jaa epavarmaksi (lag_ok epatosi)', not c.lag_ok(), 'lag=%.0f sd=%.0f n=%d' % (c.lag, c.lag_sd(), c.lag_n))
 
 # Laiteajo 30.12.2026 klo 11.30: IQ loppui 9,9 s, 7 bar ylittyi juuri ennen, 15 iskua opittiin. Myos lyhyempi oppi.
 for bar_s in (9.6, 9.9, 10.2):
@@ -67,7 +72,7 @@ for bar_s in (9.6, 9.9, 10.2):
     for seed in range(1, 9):
         c, err, g = aja(13200, 9.9, seed=seed, bar_s=bar_s)
         p.append(abs(ka(err, 25, 40) - ka(err, 5, 9)))
-    ok('vahan oppia (viimeisin lag_n=%d): siirtyma alle 2,5 ms' % c.lag_n, 0 < c.lag_n <= vk.LAG_N_OPPI and max(p) < 2500, 'suurin %.0f us' % max(p))
+    ok('vahan oppia (viimeisin lag_n=%d): siirtyma alle 2,5 ms' % c.lag_n, c.lag_n > 0 and max(p) < 2500, 'suurin %.0f us' % max(p))
 # Heikko vareily (V-3601, 30.12.2026): viive opitaan 15,3 ms:ksi nousevassa paineessa ja lyhenee 12,3 ms:iin vahvan
 # vareilyn loputtua. Heikko ikkuna ohjaa kelloa, joten opittu viive ei siirra sita. Kohina 0,12 bar = laitteen z-hajonta.
 lasku = lambda t: 15300 if t < 5 else 12300 if t > 8 else 15300 - 1000 * (t - 5)
@@ -92,10 +97,10 @@ for seed in range(1, 9):
 ok('pelkka kohina: siirtyma alle 2,5 ms', max(map(abs, p)) < 2500, 'suurin %.0f us' % max(map(abs, p)))
 # Heikko vareily ilman opittua viivetta ei ohjaa kelloa
 c, err, g = aja(13200, 0, s=5, heikko=(0.03, 0.01))
-ok('heikko vareily ilman oppia: ei paivitysta', c.lag_n == 0 and c.iq_ok_t is None and c.last_g == -2, 'g=%d' % c.last_g)
+ok('heikko vareily ilman oppia: ei paivitysta', not c.lag_ok() and c.last_g == -2, 'g=%d' % c.last_g)
 # Portti ei lukkiudu: kello 3,5 ms sivussa, yhtenainen heikko vareily -> ikkunat paivittavat; satunnainen suunta -> eivat
 def heikot(vaihe, heikko=True):
-    c = vk.Verkkokello(0); c.lag_n = 20; c.hk_c = c.hk_s = 0.0; g = []; t = 0
+    c = vk.Verkkokello(0); c.C[3] = 500.0 ** 2; c.hk_c = c.hk_s = 0.0; g = []; t = 0
     for k in range(40):
         c.iq_start(t); f = vaihe(k)
         while not c.iq_ready(t):
