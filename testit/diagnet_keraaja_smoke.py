@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -44,6 +45,14 @@ def odota(fn, t=6.0):
         time.sleep(0.05)
 
 
+class PaikallinenPalvelin(ThreadingHTTPServer):
+    """HTTPServer.server_bind kysyy koneen nimen (getfqdn), ja macOS avaa siitä lähiverkon lupaikkunan (V-5095)."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 class ValeHA:
     def __init__(self):
         self.kutsut = []        # (polku, auth, runko)
@@ -66,7 +75,7 @@ class ValeHA:
             def log_message(self, *a):
                 pass
 
-        self.palvelin = ThreadingHTTPServer(('127.0.0.1', 0), H)
+        self.palvelin = PaikallinenPalvelin(('127.0.0.1', 0), H)
         self.palvelin.daemon_threads = True
         self.portti = self.palvelin.server_address[1]
         threading.Thread(target=self.palvelin.serve_forever, daemon=True).start()
