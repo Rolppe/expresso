@@ -354,7 +354,9 @@ EB_COAST_S0 = 0.2            # jalkinousun oletus: nousu 2,5 -> 8 on aina nopea 
 EB_RAMP_BAR_PER_S = 4.0      # loppunoston ramppi kuten vaiheessa 2, mutta 4 bar/s: vuoto 8 barissa on nopea (p/vuoto 0,2-1,8 s),
                              # joten nousu jaksaa rampin. Malli (4 kuristintilaa, 6 siementa, kohina): katkaisusta pitoon
                              # 1,6-1,8 -> 1,0-1,2 s, ylitys ja pidon alun notkahdus samat kuin 2 bar/s:lla
-EB_TAU_MIN, EB_TAU_MAX = 0.05, 30.0
+EB_G_MAX = 60.0              # suoran G enintaan: 50 iskua/s x isku 8 barissa 0,34-0,93 bar = 17-47 (laitteella 5-44). Suurempi tai
+                             # negatiivinen = tarve ei kuvaa nousua (V-5133: vuoto alkoi vasta pidossa, G 249), eika siita opita
+EB_TAU_MAX = 30.0
 EB_KP, EB_KI_X = 0.2, 3.0    # P ja integraalin kerroin (EU_KI x tama) vaiheissa 3-4 (TILAUS-C: kuristimen kaanto). Malli (kaanto
                              # tarve 0,3 -> 0,6 -> 0,2 askeleena, kohina, 6 siementa): kaistalle +-0,3 bar KI x 1: 1,5-1,6 s,
                              # x 2: 0,8-0,9, x 3: 0,6, x 4: 0,5 s; pidon sd 0,095 / 0,093 / 0,105 / 0,110. KP 0,3-0,5 heiluttaa
@@ -1111,7 +1113,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                                 hold_t = t
                                 if stage_b:
                                     phase = 4         # uuton pito jatkuu, kunnes keep_running() on epatosi
-                                    # Pidon D ja PI taman ajon noususta mitatusta G:sta, ei edellisen uuton tai alarajan (T81)
+                                    # Pidon D ja PI taman ajon noususta mitatusta G:sta (T81); jos se on mahdoton, edellinen G jaa
                                     g = _eb_ramp_g(target / ff, g_n, g_d, g_p, g_p1 - g_p0, utime.ticks_diff(g_t1, g_t0))[0] * EB_G_HOLD_K
                                     if g > 0.0:
                                         kd_h = min(EU_KD, EU_KD_G_HOLD / g)
@@ -1498,12 +1500,12 @@ def _eb_pi(g):
 
 
 def _eb_ramp_g(k, n, d_sum, p_sum, dp, us):
-    """(G, tau) uuton nousun suoralta osalta, (0, 0) jos jaksoja on liian vahan tai nousu on hidas. G d = nousu + p / tau ja
+    """(G, tau) uuton nousun suoralta osalta, (0, 0) jos jaksoja on liian vahan, nousu on hidas tai G on mahdoton. G d = nousu + p / tau ja
     G tau = k = tavoite / tarve. d_sum ja p_sum = n jakson iskuosuuksien ja paineiden summat, dp = nousu (bar) ajassa us."""
     rate = dp * 1e6 / max(1, us) if n >= EB_G_MIN_N else 0.0
     if rate < EU_RATE_MIN: return 0.0, 0.0
-    tau = min(EB_TAU_MAX, max(EB_TAU_MIN, (k * d_sum - p_sum) / n / rate))
-    return k / tau, tau
+    tau = min(EB_TAU_MAX, (k * d_sum - p_sum) / n / rate)
+    return (k / tau, tau) if tau * EB_G_MAX >= k else (0.0, 0.0)
 
 
 def _eb_foot(rise, r):

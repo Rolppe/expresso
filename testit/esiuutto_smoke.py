@@ -601,7 +601,7 @@ def tau_for_need8(s25, need):
 
 
 TURN8 = {n: tau_for_need8(0.27, n) for n in (0.3, 0.6, 0.2)}
-STATES8 = {'25b': (0.238, 0.77), '26b': (0.129, 3.74), 'kaanto': (0.27, TURN8[0.3])}
+STATES8 = {'tiivis': (0.27, tau_for_need8(0.27, 0.1)), '25b': (0.238, 0.77), '26b': (0.129, 3.74), 'kaanto': (0.27, TURN8[0.3])}
 
 
 def brew_bd(st, seed, noisy, turns=None):
@@ -1304,6 +1304,17 @@ def osa2(check):
         abs(ex('ff') - min(1.0, max(0.05, float(field(txt2, 'EB_START', 'ff_pre')) * eb['eb_x']))) < 0.006
     check('20 2. ajo käyttää 1. ajon uuttoarvoja (EB_START x, coast_s, g, tau; ff = esiuuton tarve × x)', ok2,
           [l for l in txt2.splitlines() if l.startswith('EB_START')][0][:160])
+    # V-5133 (laite, shot 25 31.12.2026): kahva alkoi vuotaa vasta nousun lopussa, joten pidon tarve ei kuvannut suoraa ja
+    # G 249 / tau 0,05 opittiin. Mahdoton G ei korvaa edellista, mutta uuton tarve opitaan yha
+    bdv = brew_bd('tiivis', 201, True, turns=[(600000, tau_for_need8(0.27, 0.8))])
+    bdv.eb_g, bdv.eb_tau, bdv.eb_x = 30.32, 0.88, 2.0
+    txtv, _ = run_brew(bdv, 16.0, bim=1, seed=201)
+    check('20 vuoto alkaa nousun lopussa: G ja tau jäävät edelliseen, tarve opitaan', (bdv.eb_g, bdv.eb_tau) == (30.32, 0.88) and
+          bdv.eb_ff > 0.5 and 'EB_HOLD ' in txtv, 'g=%.2f tau=%.2f ff=%.2f' % (bdv.eb_g, bdv.eb_tau, bdv.eb_ff))
+    # Suora 4 bar/s, 20 jaksoa, p ka. 5,5 bar, iskuosuus 0,16: tarve 0,72 (lopun oppi), 0,25 (pidon alku) ja 0,13 (kelpaa)
+    gs = [F._eb_ramp_g(9.0 / u, 20, 3.2, 110.0, 1.6, 400000)[0] for u in (0.72, 0.25, 0.13)]
+    check('20 _eb_ramp_g hylkää mahdottoman G:n', gs[0] == gs[1] == 0.0 and 17.0 < gs[2] < F.EB_G_MAX, '%s' % gs)
+
     # Kulman sade lokissa: brt = asetus, rad = kaytetty sade, arc = kaaren korkeus (lyhyt nousu rajaa: _eb_arc)
     rad, arc = F._eb_arc(bd1.get_brew_round_time(), ex('target') - 2.5, F.EB_RAMP_BAR_PER_S)
     check('20 EB_START kertoo kulman säteen (brt, rad, arc)', abs(ex('brt') - bd1.get_brew_round_time()) < 0.006 and
