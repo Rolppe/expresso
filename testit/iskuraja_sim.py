@@ -4,12 +4,17 @@ nyky  = delta-sigma (decide_ds)
 suora = isku aina, kun jakson paine p < sp, ei koskaan, kun p >= sp
 suora5 = sama 5 jakson keskiarvosta p5
 enn   = sama ennustetusta paineesta: p + matkalla olevat iskut - vuoto viiveen aikana (iskun koko mallista x kerroin)
-Ajo: python3 iskuraja_sim.py [siemenia]
+kiin  = enn, jossa isku on vakio k (bar) ja viive n jaksoa kuten laitteessa voisi olla (iskuvaste_loki.py: 0,70-0,76 bar,
+        vaikutus 2-3 jaksoa iskukohdasta = 3-4 jaksoa paatoksesta)
+Ajo: python3 iskuraja_sim.py [siemenia] [kiin]      kiin = nyky, suora ja kiin-saannot, tapauksina myos painekahvan tarpeet
 """
 import math, multiprocessing, os, sys
 import esiuutto_smoke as S
 F, U = S.F, S.U
 VAR = (('nyky', 0), ('suora', 0), ('suora5', 0), ('enn', 1.0), ('enn', 0.6), ('enn', 1.5))
+VAR_K = (('nyky', 0), ('suora', 0), ('kiin', (0.7, 3)), ('kiin', (0.7, 4)), ('kiin', (0.7, 5)), ('kiin', (0.5, 4)),
+         ('kiin', (0.9, 4)))
+KAHVA = {'kahva16': 0.16, 'kahva36': 0.36}     # pidon tarve painekahvalla klo 23.33 ja 22.44 (T91)
 N_VIIVE = 4            # jaksoja paatoksesta mittaukseen (arvio): kohta 1-2 + iskun viive 40 ms + jakson keskiarvo
 
 
@@ -21,6 +26,7 @@ def aja(a):
     else:
         S.STATES8['kasvu'] = (0.27, S.tau_for_need8(0.27, 0.5))
         turns = None
+    if tapaus in KAHVA: S.STATES8['kasvu'] = (0.27, S.tau_for_need8(0.27, KAHVA[tapaus]))
     bd = S.brew_bd('kasvu', seed, True, turns)
     bd.temperature_sensor, bd.eu_c1x = S.C1Exec(), 1
     bd.eb_g, bd.eb_tau, bd.eb_x = g, 0.9, 0.0
@@ -35,10 +41,10 @@ def aja(a):
         else:
             x = p
             if nimi == 'suora5': x = L['p5']
-            if nimi == 'enn':
-                isku = k * pl.delta / pl.kappa(max(p, 0.5))
+            if nimi in ('enn', 'kiin'):
+                isku, nv = k if nimi == 'kiin' else (k * pl.delta / pl.kappa(max(p, 0.5)), N_VIIVE)
                 tarve = max(0.0, min(1.0, L['uff'] + F.EU_KI * L['integ']))
-                x = p + isku * (sum(hist[-N_VIIVE:]) - N_VIIVE * tarve)
+                x = p + isku * (sum(hist[-nv:]) - nv * tarve)
             self.pump_next, self.acc = x < sp, 0.0
         hist.append(1 if self.pump_next else 0)
         rec.append((U.us, sp, p, pl.p + pl.pf, self.pump_next))
@@ -67,7 +73,9 @@ def aja(a):
 
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 12
-    js = [(v, k, tap, 260 + s, g) for tap in ('kasvu', 'tasainen') for g in (15.0, 30.0) for v, k in VAR for s in range(n)]
+    kiin = 'kiin' in sys.argv
+    js = [(v, k, tap, 260 + s, g) for tap in ('kasvu', 'tasainen') + (tuple(KAHVA) if kiin else ())
+          for g in ((15.0,) if kiin else (15.0, 30.0)) for v, k in (VAR_K if kiin else VAR) for s in range(n)]
     with multiprocessing.get_context('fork').Pool(os.cpu_count() or 1) as pool: res = pool.map(aja, js, chunksize=1)
     print('alitus, yli = pahin (nousu 3,5 s), rms = ka, max = pahin, pito ka/sd = 5 s kayran alusta loppuun')
     print('vali/lisa = % jaksoista: alla ilman iskua / ylla isku; M = mitattu p, T = mallin tosi paine paatoshetkella')
@@ -78,7 +86,7 @@ def main():
         z = list(zip(*res[i:i + n]))
         m = [sum(x) / len(x) for x in z]
         print('%-9s %3.0f %-10s %6.2f %6.2f %5.2f %6.2f %6.2f %5.2f | %5.1f %5.1f | %5.1f %5.1f | %d' % (
-            tap, g, v + ('x%.1f' % k if k else ''), min(z[0]), max(z[1]), m[2], max(z[3]), m[4], m[5],
+            tap, g, v + ('%.1f/%d' % k if v == 'kiin' else 'x%.1f' % k if k else ''), min(z[0]), max(z[1]), m[2], max(z[3]), m[4], m[5],
             m[6], m[7], m[8], m[9], sum(z[10])))
 
 
