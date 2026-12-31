@@ -2,13 +2,14 @@
 """iskuraja_kaanto_sim.py — iskusaannon (decide_pred, T88) tarpeen arvio kuristimen kaannossa (TILAUS-C) ja tasaisessa pidossa.
 
 int = uff + EU_KI*integ (hidas), p = + P-termi, u = koko saadin (P + D), kix = integraali x kerroin, ds = delta-sigma ennen T88:aa,
-obs = tarve mitattuna viimeisesta M jaksosta (iskut - paineen muutos / iskun koko), suodatus a
+obsM = tarve mitattuna viimeisesta M jaksosta (iskuraja_sim.mitattu_tarve), suodatus 0,15; o = kynnys 0,13 bar alempana
 Ajo: python3 iskuraja_kaanto_sim.py [siemenia]
 """
 import multiprocessing, os, sys
 import esiuutto_smoke as S
+from iskuraja_sim import mitattu_tarve
 F = S.F
-VAR = ('ds', 'int', 'p', 'u', 'kix2', 'kix3', 'kix2p', 'obs8', 'obs12')
+VAR = ('ds', 'int', 'p', 'u', 'kix2', 'kix3', 'kix2p', 'obs8', 'obs12', 'obs8o', 'obs12o')
 KI0, KT0 = 3.0, 3.0            # ennen T88:aa; koodissa EB_KI_X = 6 = kix2
 
 
@@ -24,12 +25,11 @@ def aja(a):
         if v == 'p' or v.endswith('2p'): need += L['kp'] * L['e']
         elif v == 'u': need = L['us']
         elif v.startswith('obs'):
-            m, h = int(v[3:]), st['h']
-            if len(h) >= m + F.EB_ISKU_N:
-                k = sum(b for _, b in h[-m - F.EB_ISKU_N:-F.EB_ISKU_N])
-                o = (k - (p - h[-m][0]) / F.EB_ISKU_BAR) / m
+            o = mitattu_tarve(st['h'] + [(p, 0)], int(v[3:].rstrip('o')))
+            if o is not None:
                 st['n'] = need if st['n'] is None else st['n'] + 0.15 * (o - st['n'])
                 need = st['n']
+            if v.endswith('o'): sp -= 0.13
         orig(self, p, sp, need)
         st['h'].append((p, 1 if self.pump_next else 0))
 
