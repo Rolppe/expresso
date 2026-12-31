@@ -549,7 +549,7 @@ def handle_command(brew_data, command):
             pass
 
     elif command.startswith('brt:'):
-        # Seconds of the curve between the brew ramp and the hold (T56)
+        # Radius of the corner between the brew ramp and the hold, bars (T65)
         try:
             brew_data.set_brew_round_time(_float_arg(command))
             updated = True

@@ -184,7 +184,7 @@ EU_RATE_FAST = 8.0           # bar/s: tata nopeampi nousu ei ole huuhtelu (katka
 EU_RAMP_BAR_PER_S = 2.0      # sama loppunoston ramppi kuin pre_infusion
 EU_ROUND_BAR = 1.0           # TILAUS-PYORISTYS (kayttaja 30.12.2026): rampin viimeinen 1 bar hidastuu tasaisesti nollaan
 EU_ROUND_S = 1.0             # tassa ajassa esiuutossa (_eu_ramp)
-                             # Uutossa asetus brew_round_time (brt:, T56), oletus 2,0 s (J20 31.12.2026): 1 s:lla meni ohi 1-2 iskulla
+                             # Uutossa kaari on ympyran kaari, sade asetuksena (brt:, T65): _eb_ramp
 EU_RAMP_FF_MAX = 0.5         # rampin oman myotakytkennan yläraja (duty)
 EU_GAS_ABS = 1.0             # bar: ilmanpaine, absoluuttinen = mitattu + tama
 EU_GAS_EXP = 2.0             # rampin vahvistus G_katkaisu x ((abs sp) / (abs katkaisu))^tama; 0 = ei kaasujoustoa
@@ -334,7 +334,7 @@ async def _c1x_start(brew_data, utime, asyncio, relay, sensor):
 # Esiuuton pidon lopusta (end_t) silmukka ei paaty, vaan jatkuu samana silmukkana (kello, delta-sigma, vuoronvaraus,
 # myohastymisvahti ja hallittu keruu katkeamatta):
 # Vaihe 3 (nousu uuttopaineeseen): taysi sykli, kunnes p5 + nousunopeus x opittu jalkinousu (eb_coast_s) >= tavoite -
-#   EB_CUT_MARGIN_BAR; sitten ramppi ja loppulahestyminen kuten vaiheessa 2 (TILAUS-K: "yliampumisen ehkaisy samoin").
+#   kaaren korkeus (_eb_arc); sitten ramppi ja loppulahestyminen kuten vaiheessa 2 (TILAUS-K: "yliampumisen ehkaisy samoin").
 # Vaihe 4 (pito): delta-sigma ja PI(D) kuten vaihe 2, kunnes keep_running() on epatosi (kytkin, tshot, turvarajat).
 # Uuton ff, G, tau ja jalkinousu opitaan erillaan esiuuton arvoista (eb_ff, eb_x, eb_g, eb_tau, eb_coast_s, settings.txt).
 # Laitemalli (testit/uutto8_sovitus.py, 8 ajoa 24.-26.9.2026): jousto vakio + kaasu/p_abs^2 (c0 0,03), vuoto ~ p^0,8,
@@ -343,7 +343,7 @@ async def _c1x_start(brew_data, utime, asyncio, relay, sensor):
 # ajossa). Isku 8 barissa 0,34-0,93 bar, p/vuoto 8 barissa 0,18-1,8 s, tarve 8 barissa 0,26-1,01; vanha saadin mallissa
 # toistaa laitteen TS-pidon keskipaineen (rms 0,19 bar, 7 ajoa) ja ~1 barin pudotukset (min 6,1-6,6).
 EB_LEAK_N = 0.8              # vuodon eksponentti: ensiarvion kerroin (uuttopaine / esiuuttopaine)^tama, kunnes eb_x opittu
-EB_CUT_MARGIN_BAR = 1.0      # sama kuin EU_CUT_MARGIN_BAR
+EB_BARS_PER_S = 1.5          # kaaren mittakaava (T65): 1 s on kuvassa yhta pitka kuin 1,5 bar, sama kuin apin pressure_profile.dart
 EB_COAST_S0 = 0.2            # jalkinousun oletus: nousu 2,5 -> 8 on aina nopea (TS-rivit 7-21 bar/s), sama kuin EU_COAST_FAST_S0
 EB_RAMP_BAR_PER_S = 4.0      # loppunoston ramppi kuten vaiheessa 2, mutta 4 bar/s: vuoto 8 barissa on nopea (p/vuoto 0,2-1,8 s),
                              # joten nousu jaksaa rampin. Malli (4 kuristintilaa, 6 siementa, kohina): katkaisusta pitoon
@@ -974,7 +974,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     kp_n, ki_n, kp_t, ki_t = EB_KP, EB_KI_X, max(EB_KP, EU_KP_TAIL), max(EB_KI_X, EU_KI_TAIL_X)
                     if c1x: kp_t = EB_C1X_KP_TAIL
                     target = brew_data.get_brew_pressure()
-                    eb_round_s = brew_data.get_brew_round_time()
+                    eb_radius, eb_drop = _eb_arc(brew_data.get_brew_round_time(), target - tgt_pre, ramp_r)
                     # Uuton tarpeen ensiarvio taman ajon esiuuton tarpeesta (sama kuristin samassa ajossa): tarve ~ p^0,8
                     # (testit/uutto8_sovitus.py, EB_LEAK_N). Edellisen uuton suhde uuton ja esiuuton tarpeen valilla (eb_x)
                     # korvaa sen, kun se on opittu.
@@ -1056,7 +1056,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # G = rate + p5/tau taman ajon noususta, tau siita, etta pidon tarve ff = tavoite / (G tau): tau = (tavoite/ff
                 # - p5) / rate (sama kuin EU_END tau_obs). Hitaasta noususta G:ta ei saa: edellisen uuton eb_g.
                 if phase == 3 and cut_t is None and len(hist) == 2 * EU_AVG_N and \
-                        _eu_after_rise(p5, rate, coast_c, dly) >= target - EB_CUT_MARGIN_BAR:
+                        _eu_after_rise(p5, rate, coast_c, dly) >= target - eb_drop:
                     cut_t, p_cut, rate_cut, peak, coast_open = t, p5, rate, p5, True
                     ramp_base, ramp_t, integ, ia.acc = p5, t, 0.0, 0.0
                     tau_c, g = eb_tau, eb_g
@@ -1076,15 +1076,16 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         # Paine ehti tavoitteeseen ennen ramppia (jalkinousu): ramppi on tehty, eika paine putoa sen
                         # huipusta rampille (laite ao-as 27.9.2026). Vasta jalkinousun ikkunan jalkeen: sen nopea osa
                         # (uuttoasento, purku 0,08 s) nostaa p5:n hetkeksi tavoitteeseen, ja pito alkoi transientista
-                        # Mitatusta p5:sta, ei ennusteesta (_eu_after_rise): ennuste paatti rampin kesken pyoristyksen (EU_ROUND_BAR,
+                        # Mitatusta p5:sta, ei ennusteesta (_eu_after_rise): ennuste paatti rampin kesken kaaren (_eb_ramp,
                         # V-3601 30.12.2026). Matkalla olevat iskut hoitaa rampin hidastuva loppu
                         if phase == 3 and coast_open and p5 < target and \
-                                p5 > _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6, eb_round_s)[0]:
+                                p5 > _eb_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6, eb_radius)[0]:
                             # Uuton jalkinousu karkaa rampin edelle, ja saato notkautti paineen takaisin rampille: ramppi alkaa
-                            # uudelleen mitatusta paineesta, kuitenkin niin etta koko pyoristys jaa jaljelle (V-3601, J20)
-                            ramp_base, ramp_t = min(p5, target - EU_ROUND_BAR), t
-                        sp, ramp_v = _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6,
-                                              eb_round_s if phase == 3 else EU_ROUND_S)
+                            # uudelleen mitatusta paineesta, kuitenkin niin etta kaaren viimeinen 1 bar jaa jaljelle (V-3601, J20)
+                            ramp_base, ramp_t = min(p5, target - min(EU_ROUND_BAR, eb_drop)), t
+                        ramp_s = utime.ticks_diff(t, ramp_t) / 1e6
+                        sp, ramp_v = _eb_ramp(ramp_base, ramp_r, target, ramp_s, eb_radius) if phase == 3 else \
+                            _eu_ramp(ramp_base, ramp_r, target, ramp_s, EU_ROUND_S)
                         if not ramp_done and not coast_open and p5 >= target - EU_HOLD_TOL_BAR:
                             ramp_done = True
                             if stage_b and bh_w0 is not None:
@@ -1274,7 +1275,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # Esto koskee molempia haaroja (c1x ohitti sen, B-jono 17.12.2026). Vain vaiheessa 3: pito voi alkaa ajetusta rampista
                 # ilman ramp_donea, ja silloin esto jatkui koko pidon (esiuutto_smoke 19: 11-12 automaattista keruuta)
                 # Ylaraja: keruu sallitaan EU_GC_APPROACH_MS:n jalkeen (V-3601, laite 30.12.2026) kummankin haaran omilla ehdoilla
-                # alla. Pyoristetty loppu (EU_ROUND_S, brew_round_time) kestaa sekunteja: ilman ylarajaa keko tayttyi siina (esiuutto_smoke 19)
+                # alla. Pyoristetty loppu (EU_ROUND_S, _eb_ramp) kestaa sekunteja: ilman ylarajaa keko tayttyi siina (esiuutto_smoke 19)
                 gc_approach = phase == 3 and not ramp_done and p5 >= target - EU_GC_RUN_MARGIN_BAR and \
                     utime.ticks_diff(t, gc_t) < EU_GC_APPROACH_MS * 1000
                 on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None
@@ -1474,6 +1475,31 @@ def _eu_ramp(base, r, target, s, round_s):
         x = math.sqrt(left / EU_ROUND_BAR) - s / round_s
     if x <= 0.0: return target, 0.0
     return target - EU_ROUND_BAR * x * x, 2.0 * EU_ROUND_BAR / round_s * x
+
+
+def _eb_arc(radius, rise, r):
+    """Uuton nousun (r bar/s) ja pidon kulman kaari: (sade, kaaren korkeus) bareina. Kaari ei ole nousua (rise) korkeampi:
+    lyhyt nousu rajaa sateen kuten apissa (_BrewRamp), kuitenkin vahintaan 1 bar."""
+    h = 1.0 - EB_BARS_PER_S / (EB_BARS_PER_S * EB_BARS_PER_S + r * r) ** 0.5
+    radius = max(1.0, min(radius, rise / h))
+    return radius, radius * h
+
+
+def _eb_ramp(base, r, target, s, radius):
+    """Uuton asetusarvo ja sen nousunopeus, kun rampin alusta (paine base) on s sekuntia: suora r bar/s ja sen paassa
+    ympyran kaari, joka sivuaa suoraa ja pitoa (T65). Kaaren sisalta alkava ramppi jatkaa samaa kaarta."""
+    left = target - base
+    if left <= 0.0: return target, 0.0
+    drop = _eb_arc(radius, radius, r)[1]
+    if left > drop:
+        s1 = (left - drop) / r
+        if s < s1: return base + r * s, r
+        s -= s1
+        left = drop
+    x = (left * (2.0 * radius - left)) ** 0.5 - s * EB_BARS_PER_S     # matka kaaren loppuun bareina
+    if x <= 0.0: return target, 0.0
+    y = (radius * radius - x * x) ** 0.5
+    return target - radius + y, EB_BARS_PER_S * x / y
 
 
 def _eu_after_rise(p5, rate, coast, dly):

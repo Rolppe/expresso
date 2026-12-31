@@ -578,6 +578,8 @@ def run9_dev(seed, carry, delta=0.12, tau=9.0):
 M8 = dict(c0=0.03, leak_n=0.8, lag_us=10000, fill_us=300000)
 N8_PHASE = 24           # kohinattomat vaiheet: 6:lla otoskohina (sd 0,015 bar) kaatoi 24:n, 24:lla HEAD ja V-3601 samat
 N8_NOISE = 8            # kohinaiset siemenet
+N24_NOISE = 64          # 24: vertailu vanhan polun keskiarvoon + hajontaan. 8:lla itse raja heilui 0,029-0,056 (sd 0,012-0,026),
+                        # 64:lla HEAD 0,036 ja kaari 0,041, vanha polku molemmissa 0,029 +- 0,02 (31.12.2026)
 
 
 def dev10(seed):
@@ -605,6 +607,19 @@ def brew_bd(st, seed, noisy, turns=None):
     # Edellisen ajon esiuuton tiedot (kuten laitteella hyvaksynnan jalkeen): tarve = mallin tarve 2,5 barissa
     bd.learned_ff_pre, bd.eu_g_pre, bd.eu_coast_s, bd.eu_tau_pre = 2.5 / (50.0 * s25 * tau25), 9.0, 0.1, 1.5
     return bd
+
+
+def brew24(a):
+    """Tapauksen 24 yksi uutto omassa prosessissa: (loki, brew_metrics). c1x=0 = vanha polku 10 ms tauoilla (vertailutaso)."""
+    st, seed, noisy, c1x = a
+    bd, keep_gap = brew_bd(st, seed, noisy), F.EU_GAP10
+    if c1x: bd.temperature_sensor, bd.eu_c1x = C1Exec(), 1
+    else: F.EU_GAP10 = True
+    try:
+        txt, stamps = run_brew(bd, 16.0, bim=1, seed=seed, stall_hz=5.0 if noisy else 0.0)
+    finally:
+        F.EU_GAP10 = keep_gap
+    return txt, brew_metrics(bd, txt, stamps, 1)
 
 
 def p100(probe):
@@ -1446,28 +1461,21 @@ def main():
         s25, tau25 = STATES8[st]
         stroke = s25 / kappa8(8.0)
         for noisy in (False, True):
-            seeds = range(160, 160 + N8_PHASE) if not noisy else range(260, 260 + N8_NOISE)
+            seeds = range(160, 160 + N8_PHASE) if not noisy else range(260, 260 + N24_NOISE)
+            with multiprocessing.get_context('fork').Pool(min(8, os.cpu_count() or 1)) as pool:
+                res = pool.map(brew24, [(st, seed, noisy, c1x) for c1x in (1, 0) for seed in seeds])
             rs, bad = [], []
-            for seed in seeds:
-                bd = c1x_brew(brew_bd(st, seed, noisy))
-                txt, stamps = run_brew(bd, 16.0, bim=1, seed=seed, stall_hz=5.0 if noisy else 0.0)
+            for seed, (txt, met) in zip(seeds, res):
                 if seed == seeds[0]: open('/tmp/esiuutto_smoke_24_%s_%d.log' % (st, noisy), 'w').write(txt)
                 ok, v = c1x_ok(txt)
                 if not ok: bad.append((seed, field(txt, 'EB_END', 'late'), field(txt, 'EB_END', 'miss'), v.get('starve')))
-                rs.append(brew_metrics(bd, txt, stamps, 1))
+                rs.append(met)
             lab = '24 c1x uutto %s %s' % (st, 'kohina' if noisy else 'kohinaton')
             sh = NOISE_SHARE if noisy else STAT_SHARE
             check('%s: late = miss = nälkä = 0 koko ajossa' % lab, not bad, str(bad))
             # Vertailutaso = vanha polku 10 ms tauoilla (hyvaksytty taso ennen EU_GAP10 = False): 20 ms tauko tarkentaa
             # vanhaa polkua (25b kohina 0,030 -> 0,010) mutta ei c1x:aa (0,035 -> 0,031), joten uusi vanha olisi tiukempi raja
-            old, keep_gap, F.EU_GAP10 = [], F.EU_GAP10, True
-            try:
-                for seed in seeds:
-                    bd = brew_bd(st, seed, noisy)
-                    txt, stamps = run_brew(bd, 16.0, bim=1, seed=seed, stall_hz=5.0 if noisy else 0.0)
-                    old.append(brew_metrics(bd, txt, stamps, 1))
-            finally:
-                F.EU_GAP10 = keep_gap
+            old = [met for _, met in res[len(seeds):]]
             for key, name, hi, lo in (('over', 'vaiheen 3 ylitys < yksi 8 barin isku (%.2f bar)' % stroke, stroke, None),
                                       ('drop', 'ei pudotusta pidon 1. s:ssa (p ≥ tavoite − 0,5)', None, -0.5),
                                       ('m25', 'pidon 2–5 s keskiarvo 8 ± 0,15', 0.15, -0.15)):
@@ -1492,17 +1500,24 @@ def main():
     check('24 c1x: opittu jälkinousu (eb_coast_s) sama kuin vanhalla polulla (±0,015 s)', abs(co[1] - co[0]) <= 0.015,
           'c1x %.3f, vanha %.3f' % (co[1], co[0]))
 
-    # Kaaren saato (brt:, T56): rampin loppu kestaa asetetun ajan, ja ylitys pysyy alle 0,6 bar koko alueella
+    # Kulman sade (brt:, T65): kaari sivuaa nousua ja pitoa, joten pito alkaa sade x tan(kulma / 2) / 1,5 s suoran kulman jalkeen
     th = {}
     for rt in (1.0, 2.0, 6.0):
         bd = c1x_brew(brew_bd('25b', 160, False))
         bd.brew_round_time = rt
         txt, stamps = run_brew(bd, 24.0, bim=1, seed=160)
         th[rt] = brew_metrics(bd, txt, stamps, 1)
-    check('24 kaari: pito alkaa asetuksen verran myöhemmin (±0,3 s)',
-          abs(th[2.0]['t_hold'] - th[1.0]['t_hold'] - 1.0) <= 0.3 and abs(th[6.0]['t_hold'] - th[1.0]['t_hold'] - 5.0) <= 0.3,
+    tan_s = math.tan(math.atan(F.EB_RAMP_BAR_PER_S / F.EB_BARS_PER_S) / 2.0) / F.EB_BARS_PER_S
+    check('24 kaari: pito alkaa säteen verran myöhemmin (±0,3 s)',
+          all(abs(th[rt]['t_hold'] - th[1.0]['t_hold'] - (rt - 1.0) * tan_s) <= 0.3 for rt in (2.0, 6.0)),
           str([round(m['t_hold'], 2) for m in th.values()]))
     check('24 kaari: ylitys < 0,6 bar', all(m['over'] < 0.6 for m in th.values()), str([round(m['over'], 2) for m in th.values()]))
+    for rad, base in ((1.0, 2.5), (2.0, 2.5), (6.0, 2.5), (6.0, 7.0)):
+        pts = [F._eb_ramp(base, 4.0, 8.0, k / 1000.0, rad) for k in range(6000)]
+        check('24 kaari %.0f bar alkaen %.1f: jatkuva, nopeus vain laskee, loppuu pitoon' % (rad, base),
+              abs(pts[0][0] - base) < 1e-6 and pts[-1] == (8.0, 0.0) and
+              all(0.0 <= q[0] - p[0] <= 0.00401 and q[1] <= p[1] + 1e-9 for p, q in zip(pts, pts[1:])))
+    check('24 kaari: lyhyt nousu rajaa säteen', abs(F._eb_arc(6.0, 1.0, 4.0)[1] - 1.0) < 1e-6 and F._eb_arc(6.0, -1.0, 4.0)[0] == 1.0)
 
     # Iskuloki (IS-rivi, V-3601): pidon jokainen jakso rivilla, tila sama kuin pinnin toteutuneet kaannokset (pin_log)
     is_rec, is_f = [], F.Iskuajastin.isku_rivi

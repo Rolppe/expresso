@@ -135,9 +135,7 @@ python3 testit/<name>_smoke.py        # prints OK/FAIL lines and a final RESULT 
 Control behaviour is covered by simulations and by device runs that cannot be repeated without the machine: further scripts in `testit/` and captured device logs.
 A device log is the evidence for a measurement, for example `testit/rate_probe.out` reports the MicroPython build the numbers came from.
 
-Result of running every smoke test once, 120 s timeout each, on macOS with Python 3.15 (29 December 2026): **49 of 50 exited 0.** The other one:
-
-- `esiuutto_smoke.py`: 1 statistical check fails (case 14, hold peak +0.66 bar on average, 4 of 8 runs over the +0.7 bar limit).
+Result of running every smoke test once on macOS with Python 3.15 (31 December 2026): **53 of 53 exited 0.** `esiuutto_smoke.py` takes about two minutes; the others finish within 60 s each.
 
 `klamp_smoke.py` (case 11) and `kswp_smoke.py` (case 10) expect the default pressure ceiling `pcapmax` 10.0 bar to stop a fast rise or a stroke spike (`reason=overpressure`); the controller checks run again with `pcapmax` 11.0. Timing cases (`kswp_smoke.py` case 1) run with 11.0.
 

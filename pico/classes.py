@@ -95,9 +95,9 @@ class BrewStatsLogger:
 # on through a sensor fault. Checked in the setters so bt:, BLE and settings.txt all pass through it.
 SETPOINT_MAX_C = 150
 
-# Curve between the brew ramp and the hold (brt:, T56): under 1.0 s the curve would start steeper than the ramp (EU_RAMP_BAR_PER_S)
-BREW_ROUND_MIN_S = 1.0
-BREW_ROUND_MAX_S = 6.0
+# Radius of the corner between the brew ramp and the hold (brt:, T65), in bars of the pressure axis: the app slider range
+BREW_ROUND_MIN_BAR = 1.0
+BREW_ROUND_MAX_BAR = 6.0
 
 # Dev mode brew temperature window (devt:on): the app slider range 40-110 C, inside SETPOINT_MAX_C
 DEV_BT_MIN_C = 40
@@ -549,9 +549,9 @@ class BrewData:
         self.setting_changed = True
 
 
-    def set_brew_round_time(self, seconds):
-        # Curve from the brew ramp to the hold: seconds for the last EU_ROUND_BAR (T56). App slider range
-        self.brew_round_time = min(BREW_ROUND_MAX_S, max(BREW_ROUND_MIN_S, float(seconds)))
+    def set_brew_round_time(self, radius):
+        # Corner radius in bars (functions._eb_ramp, T65). The name stays: the app reads the key brew_round_time
+        self.brew_round_time = min(BREW_ROUND_MAX_BAR, max(BREW_ROUND_MIN_BAR, float(radius)))
         self.setting_changed = True
 
 
