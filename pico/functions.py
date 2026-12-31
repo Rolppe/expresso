@@ -996,9 +996,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     clock.gate_reset()
                     tb0, ratio_t = t, t
                     brew_data.set_mode('brew loop')
-                    q.append('EB_START t_ms=%d target=%.2f ff=%.2f x=%.2f ff_pre=%.2f pre_ok=%d coast_s=%.3f g=%.2f tau=%.2f' % (
+                    q.append('EB_START t_ms=%d target=%.2f ff=%.2f x=%.2f ff_pre=%.2f pre_ok=%d coast_s=%.3f g=%.2f tau=%.2f '
+                             'brt=%.2f rad=%.2f arc=%.2f' % (
                         utime.ticks_diff(t, t0) // 1000, target, ff, x, brew_data.learned_ff_pre, 1 if pre_ok else 0,
-                        coast_c, eb_g, eb_tau))
+                        coast_c, eb_g, eb_tau, brew_data.get_brew_round_time(), eb_radius, eb_drop))
                 if not keep_running():
                     reason = 'stop'; break
 

@@ -1266,6 +1266,11 @@ def main():
         abs(ex('ff') - min(1.0, max(0.05, float(field(txt2, 'EB_START', 'ff_pre')) * eb['eb_x']))) < 0.006
     check('20 2. ajo käyttää 1. ajon uuttoarvoja (EB_START x, coast_s, g, tau; ff = esiuuton tarve × x)', ok2,
           [l for l in txt2.splitlines() if l.startswith('EB_START')][0][:160])
+    # Kulman sade lokissa: brt = asetus, rad = kaytetty sade, arc = kaaren korkeus (lyhyt nousu rajaa: _eb_arc)
+    rad, arc = F._eb_arc(bd1.get_brew_round_time(), ex('target') - 2.5, F.EB_RAMP_BAR_PER_S)
+    check('20 EB_START kertoo kulman säteen (brt, rad, arc)', abs(ex('brt') - bd1.get_brew_round_time()) < 0.006 and
+          abs(ex('rad') - rad) < 0.006 and abs(ex('arc') - arc) < 0.006,
+          'brt=%.2f rad=%.2f arc=%.2f' % (ex('brt'), ex('rad'), ex('arc')))
     txt2b, _ = run_brew(brew_bd('25b', 201, False), 16.0, bim=1, seed=201)
     check('20 ilman edellistä uuttoa x = (8 / 2,5)^%.1f' % F.EB_LEAK_N,
           abs(float(field(txt2b, 'EB_START', 'x')) - (8.0 / 2.5) ** F.EB_LEAK_N) < 0.006, field(txt2b, 'EB_START', 'x'))
