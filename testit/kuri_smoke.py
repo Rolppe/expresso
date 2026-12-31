@@ -101,19 +101,23 @@ def main():
 
     # 1b/2. Pysahdykset paalla (keruu 15-28 ms + varaukset 5-15 ms 5 Hz / 13-28 ms 10 Hz): uuton ajastus (10 ms tauko,
     # velka) pitaa iskuvauhdin, mutta yksittaisia valeja siirtyy; ytimen 1 polku pitaa kuvion tarkasti (kuri_c1x_smoke.py)
-    for tag, kw, max_share in (('1b', dict(seed=1), 0.25), ('2', dict(seed=7, stall_hz=10.0, stall_ms=(13, 28)), 0.6)):
+    # Pisin vali: 2:n rajut pysahdykset siirtavat 20 ms taukoa kokonaisen jakson, joten vali kasvaa 5 -> 7 jaksoon
+    # (mitattu 31.12.2026, vauhti 25,1 -> 24,4 /s); 10 ms tauolla raja oli 5
+    for tag, kw, max_share, max_gap in (('1b', dict(seed=1), 0.25, 5),
+                                        ('2', dict(seed=7, stall_hz=10.0, stall_ms=(13, 28)), 0.6, 7)):
         bd = Bd(rate=25, phi_us=7300.0)
         txt, t_call = run(bd, 20.0, **kw)
         lock_ms, st = locked_strokes(bd, txt, t_call)
         n_err, gaps = pattern_errors_25(st)
         rate = (len(st) - 1) / ((st[-1] - st[0]) / 1e6) if len(st) > 2 else 0.0
         check('%s pysahdykset: iskuvauhti 25 +-1 /s, lukittu' % tag, 0 <= lock_ms < 3000 and 24.0 <= rate <= 26.0, 'lock=%d rate=%.2f' % (lock_ms, rate))
-        check('%s pysahdykset: vaarien valien osuus < %d %%, ei yli 5 jakson valeja' % (tag, max_share * 100),
-              len(gaps) > 400 and n_err < max_share * len(gaps) and max(gaps) <= 5,
+        check('%s pysahdykset: vaarien valien osuus < %d %%, ei yli %d jakson valeja' % (tag, max_share * 100, max_gap),
+              len(gaps) > 400 and n_err < max_share * len(gaps) and max(gaps) <= max_gap,
               'virheet=%d valeja=%d err=%s lmax=%s' % (n_err, len(gaps), E.field(txt, 'KURI_END', 'err'), E.field(txt, 'KURI_END', 'lmax')))
 
     # 3. Ohjauskoe: paatokset nollakohdassa Z (kuri2-5:n pahin vaihe) -> virheita ilman pysahdyksia, kun oikealla vaiheella 0
-    saved = F.EU_OFF_US
+    # 10 ms tauoilla (EU_GAP10): 20 ms tauko poistaa iskun vaiheesta riippumatta, joten vaara vaihe ei nakyisi
+    saved, saved_gap, F.EU_GAP10 = F.EU_OFF_US, F.EU_GAP10, True
     bd = Bd(rate=25, phi_us=7300.0)
     txt, t_call = run(bd, 20.0, seed=7, gc=False, stall_hz=0.0)
     lock_ms, st = locked_strokes(bd, txt, t_call)
@@ -123,7 +127,7 @@ def main():
         bd = Bd(rate=25, phi_us=7300.0)
         txt, t_call = run(bd, 20.0, seed=7, gc=False, stall_hz=0.0)
     finally:
-        F.EU_OFF_US = saved
+        F.EU_OFF_US, F.EU_GAP10 = saved, saved_gap
     lock_ms, st = locked_strokes(bd, txt, t_call)
     n_err_bad, _ = pattern_errors_25(st)
     check('3 ohjauskoe: vaara vaihe (Z) tuottaa vaaria iskuja, oikea ei', n_err_ok == 0 and n_err_bad > 5,
@@ -207,7 +211,7 @@ def main():
         got.append(b.throttle_set)
     check('9 kuri:24 -> 24, kuri:99 -> 50, kuri:0 -> 0', got == [24, 50, 0] and b.command_known, got)
 
-    # 10. Sama ajastus kuin uutossa: kuri kutsuu Iskuajastinta, kurin omia vakioita ei ole, tauko 10 ms EU_OFF_US-kohdassa
+    # 10. Sama ajastus kuin uutossa: kuri kutsuu Iskuajastinta, kurin omia vakioita ei ole, tauko 20 ms EU_OFF_US-kohdasta
     import inspect
     src_kuri = inspect.getsource(F.throttle_set_run)
     src_uutto = inspect.getsource(F.pre_infusion_phased)
@@ -234,10 +238,9 @@ def main():
     lock_ms = int(E.field(txt, 'KURI_END', 'lock_ms') or -1)
     t_lock = t_call + lock_ms * 1000 + 200000
     pl = [(o, n) for o, t, n in zip(bd.plant.pause_offs, bd.plant.pause_t, bd.plant.pause_lens) if t >= t_lock and n]
-    short = [(o, n) for o, n in pl if n < 15000]
-    good = [1 for o, n in short if 9500 <= n <= 11500 and 2000 <= o <= 8000]
-    check('10 lukituksen jalkeen tauot 10 ms passiivisella puolijaksolla (EU_OFF_US-kohta)',
-          lock_ms > 0 and len(short) > 150 and len(good) >= 0.95 * len(short), (lock_ms, len(short), len(good)))
+    good = [1 for o, n in pl if 19500 <= n <= 21500 and 2000 <= o <= 8000]
+    check('10 lukituksen jalkeen tauot 20 ms, alku passiivisella puolijaksolla (EU_OFF_US-kohta)',
+          lock_ms > 0 and len(pl) > 150 and len(good) >= 0.95 * len(pl), (lock_ms, len(pl), len(good)))
 
     # 11: kello lukittuu jakson alarajalla (M3b4: T0_us=19950, Tavg_n 8 liikaa) -> Tavg on silti todellinen jakso
     import verkkokello as VK

@@ -197,10 +197,9 @@ def main():
     lock_ms = int(E.field(txt, 'KURI_END', 'lock_ms') or -1)
     t_lock = t_call + lock_ms * 1000 + 200000
     pl = [(o, n) for o, t, n in zip(bd.plant.pause_offs, bd.plant.pause_t, bd.plant.pause_lens) if t >= t_lock and n]
-    short = [(o, n) for o, n in pl if n < 15000]
-    good = [1 for o, n in short if 9500 <= n <= 11500 and 2000 <= o <= 8000]
-    check('7 kswp lukituksen jalkeen: tauot 10 ms passiivisella puolijaksolla (EU_OFF_US-kohta)',
-          lock_ms > 0 and len(short) > 100 and len(good) >= 0.95 * len(short), (lock_ms, len(short), len(good)))
+    good = [1 for o, n in pl if 19500 <= n <= 21500 and 2000 <= o <= 8000]
+    check('7 kswp lukituksen jalkeen: tauot 20 ms, alku passiivisella puolijaksolla (EU_OFF_US-kohta)',
+          lock_ms > 0 and len(pl) > 100 and len(good) >= 0.95 * len(pl), (lock_ms, len(pl), len(good)))
     st = [t for t in bd.plant.stroke_times if t >= t_lock]
     gaps = [round((b - a) / K.CYC) for a, b in zip(st, st[1:])]
     check('7 kswp 25/s: iskuvalit 2 jaksoa (tauko poistaa tasan yhden iskun)', len(gaps) > 100 and set(gaps) == {2}, sorted(set(gaps)))

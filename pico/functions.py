@@ -159,6 +159,8 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
 # tavoitteesta).
 EU_OFF_US = 13600            # paatoskohta kellon reunasta: tauon alku (vsweep-a 8,5-18,7 ms keskikohta)
 EU_GAP_US = 10000            # TILAUS-L: pienin tauko, kun vaihe tunnetaan
+EU_GAP10 = False             # POIKKEAA: TILAUS-L (kayttaja 31.12.2026, V-3601): tauko on aina 20 ms, 10 ms ei kaytossa.
+                             # 20 ms poistaa yhden iskun vaiheesta riippumatta; True palauttaa 10 ms tauot
 EU_PHASE_OK_US = 4000        # 2,5 sd alle taman -> 10 ms tauot; marginaali lohkon reunoihin 5 ms
 EU_PHASE_LOSS_US = 8000      # kurin lukitus purkautuu vasta, kun 2,5 sd >= taman (hystereesi, ks. throttle_set_run)
 EU_LATE_MAX_US = 300         # = VSWEEP_LATE_MAX_US
@@ -595,7 +597,7 @@ class Iskuajastin:
             gap = False
             if not qe[0] and qe[1]:
                 self.sd_t = sd_t = clock.sd_us(t)
-                qe[2] = 2.5 * sd_t < EU_PHASE_OK_US
+                qe[2] = EU_GAP10 and 2.5 * sd_t < EU_PHASE_OK_US
                 gap = pump_next and qe[2]
             s2 = _c1x_next(u, clock, self.slot1)
             te, on = self.slot1, 1 if qe[0] else 0
@@ -629,7 +631,7 @@ class Iskuajastin:
             ok = False
             if self.was_on or pump_next:
                 self.sd_t = sd_t = clock.sd_us(t)
-                ok = 2.5 * sd_t < EU_PHASE_OK_US
+                ok = EU_GAP10 and 2.5 * sd_t < EU_PHASE_OK_US
             if self.was_on:
                 if ok: self.skips10 += 1
                 else: self.skips20 += 1
@@ -672,7 +674,7 @@ class Iskuajastin:
                 if d > myoh: myoh = d
             i += 1
         v, a = self.is_v, 5 * j + 1
-        v[a] = 1 if qe[0] else (2 if self.cq[-1][1] else 0)
+        v[a] = 1 if qe[0] else (2 if self.cq[0][1] else 0)    # cq[0] = seuraava kohta: paalla ennen sita = tauon paluu
         v[a + 1], v[a + 2] = etu, myoh
         v[a + 3] = u.ticks_diff(te, u.ticks_add(self.clock.edge(u.ticks_add(te, -EU_OFF_US)), EU_OFF_US))
         v[a + 4] = int(p * 1000)

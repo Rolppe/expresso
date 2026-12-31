@@ -7,8 +7,8 @@ puolijaksolla, iskun vaikutus paineeseen 40 ms viiveella, vuoto kuristimen lapi 
 johtavalla puolijaksolla. Verkon vaihe on satunnainen suhteessa ajon alkuun, joten tauon kohta
 riippuu kellosta eika sattumasta.
 
-Tarkistaa: vaiheet oikeassa jarjestyksessa, yliampuma ja pidon hajonta, 10 ms tauot kaytossa
-lukon jalkeen, laitteen kirjaamat iskut = mallin toteutuneet iskut (tauko osui poistettavaan
+Tarkistaa: vaiheet oikeassa jarjestyksessa, yliampuma ja pidon hajonta, tauot 20 ms
+(EU_GAP10 = False), laitteen kirjaamat iskut = mallin toteutuneet iskut (tauko osui poistettavaan
 iskuun), myohastymisvahti pysahdyksilla, jalkinousun oppiminen, pysaytys ja huuhtelu (paine ei
 nouse -> pumppu ei katko).
 
@@ -719,7 +719,7 @@ def main():
     check('1 pidon keskiarvo 2,5 ± 0,05 bar', abs(hm - 2.5) <= 0.05, '%.3f' % hm)
     check('1 pidon hajonta < 0,1 bar', hs < 0.1, '%.3f' % hs)
     sk10, sk20 = int(num(out, 'EU_END', 'sk10')), int(num(out, 'EU_END', 'sk20'))
-    check('1 10 ms taukoja käytössä lukon jälkeen (≥ 80 %)', sk10 >= 0.8 * (sk10 + sk20), 'sk10=%d sk20=%d' % (sk10, sk20))
+    check('1 tauot kaikki 20 ms (EU_GAP10 = False)', sk10 == 0 and sk20 > 0, 'sk10=%d sk20=%d' % (sk10, sk20))
     check('1 ei myöhästymisiä', field(out, 'EU_END', 'late') == '0', field(out, 'EU_END', 'late'))
     fw = int(num(out, 'EU_END', 'strokes'))
     check('1 laitteen iskut = mallin iskut (±2): tauot osuvat', abs(bd.plant.strokes - fw) <= 2,
@@ -756,7 +756,7 @@ def main():
         open('/tmp/esiuutto_smoke_3_vv%d.log' % vv, 'w').write(out3)
         c3 = '3 pysähdykset vv=%d' % vv
         check('%s: ajo loppuun' % c3, field(out3, 'EU_END', 'reason') == 'done', field(out3, 'EU_END', 'reason'))
-        # Vain kellon lukituttua alkaneet tauot (firmwaren ehto 2,5 sd < EU_PHASE_OK_US -> 10 ms tauot): sita ennen 20 ms
+        # Vain kellon lukituttua alkaneet tauot (2,5 sd < EU_PHASE_OK_US): sita ennen 20 ms
         # tauko poistaa iskun vaiheesta riippumatta, eika ajon lopun katkaisu (rele ei palaa) ole tauko. Kun kello jatkui
         # edellisesta tapauksesta, HEADin vaihe vaisti molemmat sattumalta (EXPRESSO-SMOKE-TILASTO).
         t_lock = next((int(l.split()[1]) * 1000 for l in out3.splitlines() if l.startswith('EU ')
@@ -764,7 +764,7 @@ def main():
         offs10 = [o for o, t, n in zip(bd3.plant.pause_offs, bd3.plant.pause_t, bd3.plant.pause_lens)
                   if n is not None and t_lock is not None and t >= t_lock]
         bad = [o for o in offs10 if o >= HALF_US]
-        check('%s: jokainen tehty 10 ms tauko alkaa passiivisella puolijaksolla' % c3, not bad and offs10,
+        check('%s: jokainen tehty tauko alkaa passiivisella puolijaksolla' % c3, not bad and offs10,
               '%d/%d väärin, late=%s miss=%s' % (len(bad), len(offs10), field(out3, 'EU_END', 'late'),
                                                field(out3, 'EU_END', 'miss')))
         if vv:
@@ -1174,7 +1174,9 @@ def main():
     # (EB_CLK_RATE -inf: vaiheet 3-4 eivat opeta, kuten vanha learn=(phase == 2)) tarkistus kaatuu.
     def clock18(rate):
         # rate < 0: suljetaan myos nousun oppi (EB_CLK_NOUSU_SD_US) ja heikot ikkunat (HEIKKO_R_MIN), muuten kello lukittuu niista
+        # EU_GAP10 = True: lukon menetys nakyy tauoissa vain, kun 10 ms tauot ovat kaytossa (oletuksena aina 20 ms)
         keep, keep_sd, keep_r, F.EB_CLK_RATE = F.EB_CLK_RATE, F.EB_CLK_NOUSU_SD_US, verkkokello.HEIKKO_R_MIN, rate
+        keep_gap, F.EU_GAP10 = F.EU_GAP10, True
         if rate < 0: F.EB_CLK_NOUSU_SD_US, verkkokello.HEIKKO_R_MIN = None, 9.0
         rs = []
         try:
@@ -1184,14 +1186,15 @@ def main():
                 rs.append(brew_metrics(bd, txt, stamps, 1))
         finally:
             F.EB_CLK_RATE, F.EB_CLK_NOUSU_SD_US, verkkokello.HEIKKO_R_MIN = keep, keep_sd, keep_r
+            F.EU_GAP10 = keep_gap
         return rs
     for st in ('25b', '26b'):
         rs = [m for noisy in (False, True) for m in t16[(st, noisy, 1)]]
         check('18 kello %s: lukossa pidon alussa (2,5 sd < %d us)' % (st, F.EU_PHASE_OK_US),
               all(2.5 * m['sd_hold'] < F.EU_PHASE_OK_US for m in rs),
               'sd_us max %.0f, esiuuton lopussa max %.0f' % (max(m['sd_hold'] for m in rs), max(m['sd_pre'] for m in rs)))
-        check('18 kello %s: vaiheen 4 tauoista ≥ 80 %% 10 ms' % st, all(m['sk10_4'] >= 0.8 * (m['sk10_4'] + m['sk20_4']) and
-                                                                     m['sk10_4'] > 0 for m in rs),
+        check('18 kello %s: vaiheen 4 tauot kaikki 20 ms (EU_GAP10 = False)' % st,
+              all(m['sk10_4'] == 0 and m['sk20_4'] > 0 for m in rs),
               'sk10/sk20 %s' % ['%d/%d' % (m['sk10_4'], m['sk20_4']) for m in rs[-4:]])
     # Kohinattomassa 26b:ssa kello on esiuuton lopussa vapaa (sd ~9 ms): pidon alun lukko tulee vaiheen 3 hitaista
     # ikkunoista. Kohinaisissa se on lukossa jo vaiheessa 2, mutta ilman vaiheen 4 oppia tauot muuttuvat 20 ms:ksi.
@@ -1313,7 +1316,7 @@ def main():
           num(out, 'EU_END', 'over') <= 0.2 and abs(num(out, 'EU_END', 'hold_mean') - 2.5) <= 0.05 and
           num(out, 'EU_END', 'hold_sd') < 0.1, ' '.join('%s=%s' % (k, field(out, 'EU_END', k)) for k in ('over', 'hold_mean', 'hold_sd')))
     sk10, sk20 = int(num(out, 'EU_END', 'sk10')), int(num(out, 'EU_END', 'sk20'))
-    check('23 c1x: 10 ms taukoja ≥ 80 %', sk10 >= 0.8 * (sk10 + sk20), 'sk10=%d sk20=%d' % (sk10, sk20))
+    check('23 c1x: tauot kaikki 20 ms (EU_GAP10 = False)', sk10 == 0 and sk20 > 0, 'sk10=%d sk20=%d' % (sk10, sk20))
     check('23 c1x: late = 0, miss = 0, nälkä 0, ylivuoto 0',
           field(out, 'EU_END', 'late') == '0' and field(out, 'EU_END', 'miss') == '0' and v.get('starve') == '0'
           and v.get('ovf') == '0' and v.get('late') == '0', str(v))
@@ -1333,7 +1336,7 @@ def main():
                    and 2.5 * float(re.search(r'sd_us=(\S+)', l).group(1)) < F.EU_PHASE_OK_US), None)
     offs10 = [o for o, t, n in zip(bd.plant.pause_offs, bd.plant.pause_t, bd.plant.pause_lens)
               if n is not None and t_lock is not None and t >= t_lock]
-    check('23 c1x pysähdykset: loppuun, late = 0, jokainen 10 ms tauko passiivisella puolijaksolla',
+    check('23 c1x pysähdykset: loppuun, late = 0, jokainen tauko passiivisella puolijaksolla',
           field(out, 'EU_END', 'reason') == 'done' and field(out, 'EU_END', 'late') == '0' and offs10 and
           not [o for o in offs10 if o >= HALF_US], 'reason=%s late=%s väärin %d/%d' % (
               field(out, 'EU_END', 'reason'), field(out, 'EU_END', 'late'), len([o for o in offs10 if o >= HALF_US]), len(offs10)))
@@ -1453,7 +1456,16 @@ def main():
             lab = '24 c1x uutto %s %s' % (st, 'kohina' if noisy else 'kohinaton')
             sh = NOISE_SHARE if noisy else STAT_SHARE
             check('%s: late = miss = nälkä = 0 koko ajossa' % lab, not bad, str(bad))
-            old = t16[(st, noisy, 1)]
+            # Vertailutaso = vanha polku 10 ms tauoilla (hyvaksytty taso ennen EU_GAP10 = False): 20 ms tauko tarkentaa
+            # vanhaa polkua (25b kohina 0,030 -> 0,010) mutta ei c1x:aa (0,035 -> 0,031), joten uusi vanha olisi tiukempi raja
+            old, keep_gap, F.EU_GAP10 = [], F.EU_GAP10, True
+            try:
+                for seed in seeds:
+                    bd = brew_bd(st, seed, noisy)
+                    txt, stamps = run_brew(bd, 16.0, bim=1, seed=seed, stall_hz=5.0 if noisy else 0.0)
+                    old.append(brew_metrics(bd, txt, stamps, 1))
+            finally:
+                F.EU_GAP10 = keep_gap
             for key, name, hi, lo in (('over', 'vaiheen 3 ylitys < yksi 8 barin isku (%.2f bar)' % stroke, stroke, None),
                                       ('drop', 'ei pudotusta pidon 1. s:ssa (p ≥ tavoite − 0,5)', None, -0.5),
                                       ('m25', 'pidon 2–5 s keskiarvo 8 ± 0,15', 0.15, -0.15)):
