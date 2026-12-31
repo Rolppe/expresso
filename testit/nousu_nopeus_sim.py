@@ -4,7 +4,7 @@ nopeus = EB_RAMP_BAR_PER_S; 'taysi' = 40 bar/s ilman alkujalkaa (EB_FOOT_S 0): p
 Kaari (brt:) ja pito ovat laiteohjelmiston omat. isku K/R = EB_ISKU_BAR K, mallin todellinen isku R bar 8 barissa.
 suora % = iskuosuus kayran alusta kaaren alkuun (asetusarvo), kaari % = kaaren alusta tavoitteeseen
 s = aika kayran alusta paineeseen tavoite - 0,3 bar (ka); max = ka / pahin huippu 5 s:ssa; pohja = pahin paine 3 s huipun jalkeen
-sd = pidon hajonta (5 s kayran alusta loppuun); G opittu = ajot, joissa suoran jaksoja on vahintaan EB_G_MIN_N
+sd = pidon hajonta (5 s kayran alusta loppuun); G opittu = ajot, joissa uutto oppi G:n (eb_g muuttui alkuarvosta 15); G ka/sd = opitut
 Ajo: python3 nousu_nopeus_sim.py [siemenia]
 """
 import math, multiprocessing, os, sys
@@ -51,22 +51,25 @@ def aja(a):
     loppu = [v for t, v in pr if t > tc + 5000000]
     m = sum(loppu) / len(loppu)
     return (pct(su), len(su), pct(ka), (ts[0] - tc) / 1e6 if ts else 14.0, huippu, pohja,
-            math.sqrt(sum((v - m) ** 2 for v in loppu) / len(loppu)), int(len(su) >= F.EB_G_MIN_N),
-            int(not any(x.startswith('EB_HOLD') for _, x in stamps)))
+            math.sqrt(sum((v - m) ** 2 for v in loppu) / len(loppu)), int(bd.eb_g != 15.0),
+            int(not any(x.startswith('EB_HOLD') for _, x in stamps)), bd.eb_g if bd.eb_g != 15.0 else None)
 
 
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 12
     js = [(v, i, t, 260 + s) for t in KAHVA for i in ISKUT for v in NOPEUS for s in range(n)]
     with multiprocessing.get_context('fork').Pool(os.cpu_count() or 1) as pool: res = pool.map(aja, js, chunksize=1)
-    print('%-10s %-9s %-6s %7s %6s %7s %5s %11s %6s %5s %8s %7s' % (
-        'tapaus', 'isku K/R', 'nopeus', 'suora %', 'jaks.', 'kaari %', 's', 'max ka/pah', 'pohja', 'sd', 'G opittu', 'eipitoa'))
+    print('%-10s %-9s %-6s %7s %6s %7s %5s %11s %6s %5s %8s %7s %10s' % (
+        'tapaus', 'isku K/R', 'nopeus', 'suora %', 'jaks.', 'kaari %', 's', 'max ka/pah', 'pohja', 'sd', 'G opittu', 'eipitoa', 'G ka/sd'))
     for i in range(0, len(js), n):
         v, k, t, _ = js[i]
         z = list(zip(*res[i:i + n]))
-        c = [sum(x) / n for x in z]
-        print('%-10s %.1f/%.2f  %-6s %7.0f %6.0f %7.0f %5.2f %5.2f/%5.2f %6.2f %5.2f %5d/%d %7d' % (
-            t, k[0], k[1], v, c[0], c[1], c[2], c[3], c[4], max(z[4]), min(z[5]), c[6], sum(z[7]), n, sum(z[8])))
+        c = [sum(x) / n for x in z[:-1]]
+        g = [x for x in z[-1] if x is not None]
+        gm = sum(g) / max(1, len(g))
+        print('%-10s %.1f/%.2f  %-6s %7.0f %6.0f %7.0f %5.2f %5.2f/%5.2f %6.2f %5.2f %5d/%d %7d %5.1f/%4.1f' % (
+            t, k[0], k[1], v, c[0], c[1], c[2], c[3], c[4], max(z[4]), min(z[5]), c[6], sum(z[7]), n, sum(z[8]),
+            gm, math.sqrt(sum((x - gm) ** 2 for x in g) / max(1, len(g)))))
 
 
 if __name__ == '__main__': main()

@@ -654,12 +654,17 @@ def brew25(a):
     tc, rad, pr = tb + wait * 1000, num(txt, 'EB_START', 'rad'), p100(bd.plant.probe)
     err = [v - F._eb_ramp(base, F.EB_RAMP_BAR_PER_S, 8.0, (t - tc) / 1e6, rad, F.EB_FOOT_S)[0]
            for t, v in pr if tc <= t <= tc + 2500000]
-    return wait, p, base, max(err), min(err), math.sqrt(sum(e * e for e in err) / len(err)), max(v for t, v in pr if t > tc)
+    return wait, p, base, max(err), nousu_s(pr, tc), max(v for t, v in pr if t > tc)
+
+
+def nousu_s(pr, tc):
+    """Aika (s) kayran alusta tc paineeseen 7,7 bar (tavoite - 0,3); 99, jos ei saavuteta."""
+    return min([(t - tc) / 1e6 for t, v in pr if t >= tc and v >= 7.7], default=99.0)
 
 
 def brew26(a):
     """Tapauksen 26 uutto omassa prosessissa: kahvan tarve kasvaa uuton nousussa (V-5134: laitteen oma uutto 0,25 -> 0,83).
-    G annetaan, koska opittu G on laitteella 15-60. Palauttaa (suurin alitus, rms, suurin paine kayran alusta)."""
+    G annetaan, koska opittu G on laitteella 15-60. Palauttaa (nousuaika nousu_s, suurin paine kayran alusta)."""
     seed, g = a
     STATES8['kasvu'] = (0.27, tau_for_need8(0.27, 0.25))
     bd = brew_bd('kasvu', seed, True, [(us, tau_for_need8(0.27, n)) for us, n in ((600000, 0.47), (1200000, 0.6), (2500000, 0.83))])
@@ -667,10 +672,8 @@ def brew26(a):
     bd.eb_g, bd.eb_tau, bd.eb_x = g, 0.9, 0.0
     txt, stamps = run_brew(bd, 14.0, bim=1, seed=seed)
     tc = [t for t, x in stamps if x.startswith('EB_CURVE')][0]
-    base, rad = num(txt, 'EB_CURVE', 'base'), num(txt, 'EB_START', 'rad')
     pr = [(t, v) for t, v in p100(bd.plant.probe) if t >= tc]
-    e = [v - F._eb_ramp(base, F.EB_RAMP_BAR_PER_S, 8.0, (t - tc) / 1e6, rad, F.EB_FOOT_S)[0] for t, v in pr if t <= tc + 3500000]
-    return min(e), math.sqrt(sum([x * x for x in e]) / len(e)), max([v for _, v in pr])
+    return nousu_s(pr, tc), max([v for _, v in pr])
 
 
 def p100(probe):
@@ -1594,7 +1597,7 @@ def osa4(check):
         th[rt] = brew_metrics(bd, txt, stamps, 1)
     tan_s = math.tan(math.atan(F.EB_RAMP_BAR_PER_S / F.EB_BARS_PER_S) / 2.0) / F.EB_BARS_PER_S
     check('24 kaari: pito alkaa säteen verran myöhemmin (±0,3 s)',
-          all(abs(th[rt]['t_hold'] - th[1.0]['t_hold'] - (rt - 1.0) * tan_s) <= 0.3 for rt in (2.0, 6.0)),
+          all(abs(th[rt]['t_hold'] - th[1.0]['t_hold'] - (F._eb_arc(rt, 5.5, F.EB_RAMP_BAR_PER_S)[0] - 1.0) * tan_s) <= 0.3 for rt in (2.0, 6.0)),
           str([round(m['t_hold'], 2) for m in th.values()]))
     check('24 kaari: ylitys < 0,6 bar', all(m['over'] < 0.6 for m in th.values()), str([round(m['over'], 2) for m in th.values()]))
     for rad, base in ((1.0, 2.5), (2.0, 2.5), (6.0, 2.5), (6.0, 7.0)):
@@ -1748,7 +1751,8 @@ def osa4(check):
           and bd.pump.v == 0, 'n %d, max %s ms' % (len(ages), max(ages) if ages and None not in ages else ages[:3]))
 
     # 25 uuton kayran alku (T81): sailion ilma siirtaa kayran alkua, ei muuta kayraa. Rajat mitattu 31.12.2026: ilmatta 0 ms,
-    # ilman kanssa odotus = ilma + 199-399 ms, ero kayraan +0,42 / -1,32 bar, rms 0,62, suurin paine 8,46 bar.
+    # ilman kanssa odotus = ilma + 199-399 ms, ero kayraan enintaan +0,42 bar, suurin paine 8,46 bar.
+    # Kayra nousee paineen edella (40 bar/s, T102), joten alituksen sijaan rajataan nousuaika (4 bar/s:lla 1,8 s).
     js = [(st, s, n, air) for st in ('25b', '26b') for s, n in ((160, False), (161, True), (162, True))
           for air in (0, 100000, 400000, 800000)]
     with multiprocessing.get_context('fork').Pool(min(8, os.cpu_count() or 1)) as pool: r25 = list(zip(js, pool.map(brew25, js)))
@@ -1756,17 +1760,17 @@ def osa4(check):
     check('25 käyrän alku siirtyy ilman verran: 0 ms ilmatta, muuten ilma + 150-450 ms', not bad, str(bad))
     bad = [(j, r) for j, r in r25 if not (r[2] == 2.5 and r[1] >= r[2] - F.EB_START_BAR - 0.005)]
     check('25 käyrä alkaa esiuuton tavoitteesta, 1. isku enintään 0,2 bar sen alla', not bad, str(bad))
-    bad = [(j, r) for j, r in r25 if not (r[3] <= 0.6 and r[4] >= -1.5 and r[5] <= 0.75 and r[6] <= 8.6)]
-    check('25 paine seuraa käyrää: ero ≤ +0,6 / ≥ −1,5 bar, rms ≤ 0,75 bar, suurin ≤ 8,6 bar', not bad,
-          str(bad) if bad else 'ero %+.2f / %+.2f, rms %.2f, max %.2f' % (
-              max(r[3] for _, r in r25), min(r[4] for _, r in r25), max(r[5] for _, r in r25), max(r[6] for _, r in r25)))
+    bad = [(j, r) for j, r in r25 if not (r[3] <= 0.6 and r[4] <= 1.0 and r[5] <= 8.6)]
+    check('25 paine ei ylitä käyrää yli 0,6 bar, 7,7 bar ≤ 1,0 s käyrän alusta, suurin ≤ 8,6 bar', not bad,
+          str(bad) if bad else 'ero %+.2f, nousu %.2f s, max %.2f' % (
+              max(r[3] for _, r in r25), max(r[4] for _, r in r25), max(r[5] for _, r in r25)))
 
     # 26 kahvan tarve kasvaa nousussa (V-5134): integraali kertyy nousussa ilman kaistaa
     js = [(s, g) for g in (15.0, 30.0, 60.0) for s in range(6)]
     with multiprocessing.get_context('fork').Pool(min(8, os.cpu_count() or 1)) as pool: r26 = list(zip(js, pool.map(brew26, js)))
-    worst = 'ero %+.2f, rms %.2f, max %.2f' % (min(r[0] for _, r in r26), max(r[1] for _, r in r26), max(r[2] for _, r in r26))
-    bad = [(j, r) for j, r in r26 if not (r[0] >= -1.5 and r[1] <= 0.75 and r[2] <= 8.8)]
-    check('26 tarve kasvaa nousussa: ero ≥ −1,5 bar, rms ≤ 0,75 bar, suurin ≤ 8,8 bar', not bad, worst + (' ' + str(bad) if bad else ''))
+    worst = 'nousu %.2f s, max %.2f' % (max(r[0] for _, r in r26), max(r[1] for _, r in r26))
+    bad = [(j, r) for j, r in r26 if not (r[0] <= 1.0 and r[1] <= 8.8)]
+    check('26 tarve kasvaa nousussa: 7,7 bar ≤ 1,0 s käyrän alusta, suurin ≤ 8,8 bar', not bad, worst + (' ' + str(bad) if bad else ''))
 
 
 OSAT = {'1': osa1, '2': osa2, '3': osa3, '4': osa4}

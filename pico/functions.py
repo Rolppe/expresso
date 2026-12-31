@@ -344,7 +344,7 @@ async def _c1x_start(brew_data, utime, asyncio, relay, sensor):
 # toistaa laitteen TS-pidon keskipaineen (rms 0,19 bar, 7 ajoa) ja ~1 barin pudotukset (min 6,1-6,6).
 EB_LEAK_N = 0.8              # vuodon eksponentti: ensiarvion kerroin (uuttopaine / esiuuttopaine)^tama, kunnes eb_x opittu
 EB_BARS_PER_S = 1.5          # kaaren mittakaava (T65): 1 s on kuvassa yhta pitka kuin 1,5 bar, sama kuin apin pressure_profile.dart
-EB_FOOT_S = 0.5              # apin kayran alkujalka (_BrewRamp maxFootS)
+EB_FOOT_S = 0.0              # alkujalka (apin _BrewRamp maxFootS 0,5 s): 0 = taysi teho heti (T102)
 EB_START_BAR = 0.2           # kayra alkaa, kun jakson paine on enintaan nain paljon sen alun alla (kayttaja 31.12.2026)
 EB_START_MS = 3000           # varalla: kayra alkaa mitatusta paineesta, jos ehto ei tayty (arvio, ei mitattu)
 EB_G_MIN = 8.0               # suoran G vahintaan, nousun alku ja oppi (V-5137): pienempi tekee D:sta liian suuren ja pito heiluu. Malli:
@@ -354,9 +354,9 @@ EB_ISKU_BAR = 0.7            # yhden iskun nosto (T88): laitteen lokeista 0,75-0
 EB_ISKU_N = 4                # jaksoa paatoksesta paineeseen (laite 3-4)
 EB_G_MIN_N = 15              # G:n oppi vahintaan nain monesta suoran jaksosta
 EB_COAST_S0 = 0.2            # jalkinousun oletus: nousu 2,5 -> 8 on aina nopea (TS-rivit 7-21 bar/s), sama kuin EU_COAST_FAST_S0
-EB_RAMP_BAR_PER_S = 4.0      # loppunoston ramppi kuten vaiheessa 2, mutta 4 bar/s: vuoto 8 barissa on nopea (p/vuoto 0,2-1,8 s),
-                             # joten nousu jaksaa rampin. Malli (4 kuristintilaa, 6 siementa, kohina): katkaisusta pitoon
-                             # 1,6-1,8 -> 1,0-1,2 s, ylitys ja pidon alun notkahdus samat kuin 2 bar/s:lla
+EB_RAMP_BAR_PER_S = 40.0     # nousun suora: kayra karkaa paineen edelle, joten pumppu iskee lahes joka jaksossa kaaren alkuun asti
+                             # (kayttaja 1.1.2027, T102). Malli: kayran alusta tavoitteeseen 1,8 -> 0,4-0,8 s, huippu ja pidon
+                             # hajonta kuten 4 bar/s:lla (testit/nousu_nopeus_sim.py)
 EB_G_MAX = 60.0              # suoran G enintaan: 50 iskua/s x isku 8 barissa 0,34-0,93 bar = 17-47 (laitteella 5-44). Suurempi tai
                              # negatiivinen = tarve ei kuvaa nousua (V-5133: vuoto alkoi vasta pidossa, G 249), eika siita opita
 EB_TAU_MAX = 30.0
@@ -1103,8 +1103,8 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         ramp_s = utime.ticks_diff(t, ramp_t) / 1e6
                         sp, ramp_v = _eb_ramp(ramp_base, ramp_r, target, ramp_s, eb_radius, EB_FOOT_S) if phase == 3 else \
                             _eu_ramp(ramp_base, ramp_r, target, ramp_s, EU_ROUND_S)
-                        if phase == 3 and ramp_v >= ramp_r:
-                            # G:n oppi nousun suoralta osalta: paineen muutos, keskipaine ja iskuosuus
+                        if phase == 3 and not ramp_done:
+                            # G:n oppi koko nousulta kaaren yli (T102): paineen muutos, keskipaine ja iskuosuus
                             if g_n == 0: g_t0, g_p0 = t, p5
                             g_n += 1; g_d += d; g_p += p5
                             g_t1, g_p1 = t, p5
@@ -1521,7 +1521,7 @@ def _eb_pi(g):
 
 
 def _eb_ramp_g(k, n, d_sum, p_sum, dp, us):
-    """(G, tau) uuton nousun suoralta osalta, (0, 0) jos jaksoja on liian vahan, nousu on hidas tai G on mahdoton. G d = nousu + p / tau ja
+    """(G, tau) uuton noususta kaaren yli (T102), (0, 0) jos jaksoja on liian vahan, nousu on hidas tai G on mahdoton. G d = nousu + p / tau ja
     G tau = k = tavoite / tarve. d_sum ja p_sum = n jakson iskuosuuksien ja paineiden summat, dp = nousu (bar) ajassa us."""
     rate = dp * 1e6 / max(1, us) if n >= EB_G_MIN_N else 0.0
     if rate < EU_RATE_MIN: return 0.0, 0.0
