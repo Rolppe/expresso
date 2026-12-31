@@ -158,6 +158,9 @@ async def pre_infusion(brew_data, utime, asyncio, pump_ratio_calculator, keep_ru
 # pito alkaa vasta, kun rampattu asetusarvo on tavoitteessa (menetelmaohje: laskuri alkaa vasta
 # tavoitteesta).
 EU_OFF_US = 13600            # paatoskohta kellon reunasta: tauon alku (vsweep-a 8,5-18,7 ms keskikohta)
+EB_HOLD_SHIFT_US = 5000      # uuton pidon lisasiirto paatoskohtaan (V-3601, c1x-polku): pidossa kohta osui pumpun vaihtokohtaan, jossa
+                             # isku siirtyy seuraavaan verkkojaksoon ja jaa usein tyhjaksi (viisi uuttoa: 17 %, muualla 2 %)
+EU_SHIFT_STEP_US = 1000      # siirto muuttuu enintaan taman kohtaa kohti
 EU_GAP_US = 10000            # TILAUS-L: pienin tauko, kun vaihe tunnetaan
 EU_GAP10 = False             # POIKKEAA: TILAUS-L (kayttaja 31.12.2026, V-3601): tauko on aina 20 ms, 10 ms ei kaytossa.
                              # 20 ms poistaa yhden iskun vaiheesta riippumatta; True palauttaa 10 ms tauot
@@ -288,9 +291,9 @@ def _cx_put(x, ev, wt, ne, utime, t, on):
     return True
 
 
-def _c1x_next(utime, clock, s):
-    """Kohtaa s seuraava paatoskohta kellon seuraavasta reunasta, kuten vanhan polun slot, mutta nimellisesta kohdasta."""
-    off = EU_OFF_US
+def _c1x_next(utime, clock, s, off):
+    """Kohtaa s seuraava paatoskohta kellon seuraavasta reunasta, kuten vanhan polun slot, mutta nimellisesta kohdasta.
+    off = kohdan etaisyys kellon reunasta (us)."""
     n = utime.ticks_add(clock.edge(utime.ticks_add(s, round(clock.T) - off)), off)
     while utime.ticks_diff(n, s) < EU_MIN_SLOT_US:
         n = utime.ticks_add(n, round(clock.T))
@@ -435,12 +438,18 @@ class Iskuajastin:
         self.sd_t = None
         self.p_wp = self.t_wp = None
         self.lag_max = self.late_c1 = self.fill_n = 0
+        self.shift = self.shift_to = 0   # paatoskohdan lisasiirto nyt ja tavoite (us), EB_HOLD_SHIFT_US
         self.reset_stage()
 
     def reset_stage(self):
         self.pump_next = True
         self.acc = 0.0
         self.strokes = self.removed = self.skips10 = self.skips20 = self.late = self.miss = self.late_max = 0
+
+    def next_slot(self, s):
+        """c1x: kohtaa s seuraava paatoskohta. Lisasiirto lahestyy tavoitettaan EU_SHIFT_STEP_US kohtaa kohti."""
+        self.shift += max(-EU_SHIFT_STEP_US, min(EU_SHIFT_STEP_US, self.shift_to - self.shift))
+        return _c1x_next(self.u, self.clock, s, EU_OFF_US + self.shift)
 
     def set_relay(self, on):
         if on != self.relay:
@@ -469,7 +478,7 @@ class Iskuajastin:
         # Pumppu heti paalle ja vaihe 1 paalla; kohdat slot ja slot1 jonoon (40 ms)
         # Paalle heti kirjoitushetkella: t0:aan kirjoitettuna se myohastyi 1,8 ms (laite c1x-20261020-hold2, lidx 0)
         _cx_put(cx, self.cx_ev, self.cx_wt, self.cx_ne, u, u.ticks_us(), 1)
-        self.slot1 = _c1x_next(u, clock, self.slot)
+        self.slot1 = self.next_slot(self.slot)
         for te in (self.slot, self.slot1):
             _cx_put(cx, self.cx_ev, self.cx_wt, self.cx_ne, u, te, 1)
         # kohdittain [paalla, paalla ennen kohtaa, vaihe ok, kohdan tapahtuman indeksi jonossa]
@@ -599,7 +608,7 @@ class Iskuajastin:
                 self.sd_t = sd_t = clock.sd_us(t)
                 qe[2] = EU_GAP10 and 2.5 * sd_t < EU_PHASE_OK_US
                 gap = pump_next and qe[2]
-            s2 = _c1x_next(u, clock, self.slot1)
+            s2 = self.next_slot(self.slot1)
             te, on = self.slot1, 1 if qe[0] else 0
             if gap:
                 te, on = u.ticks_add(self.slot1, EU_GAP_US), 1
@@ -690,9 +699,10 @@ class Iskuajastin:
 
     def gap_next(self):
         """c1x: seuraava kohta voi kirjoittaa 10 ms:n tauon paluun (jonon viimeinen kohta pois, sita edellinen paalla).
-        Paluu on 10 ms ennen seuraavaa kohtaa, joten keruu juuri ennen sita myohastyttaa kirjoituksen (V-3601, late=1)."""
+        Paluu on 10 ms ennen seuraavaa kohtaa, joten keruu juuri ennen sita myohastyttaa kirjoituksen (V-3601, late=1).
+        Kun EU_GAP10 = False, 10 ms:n paluuta ei kirjoiteta eika keruuta tarvitse lykata."""
         qe = self.cq[-1]
-        return qe[1] and not qe[0]
+        return EU_GAP10 and qe[1] and not qe[0]
 
     def sample_due(self, now):
         """Onko anturin/renkaan nayte kasiteltavissa omalla ajallaan (c1x: ei, jos se kuuluu jo seuraavaan kohtaan)."""
@@ -1096,6 +1106,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                                 hold_t = t
                                 if stage_b:
                                     phase = 4         # uuton pito jatkuu, kunnes keep_running() on epatosi
+                                    ia.shift_to = EB_HOLD_SHIFT_US
                                 else:
                                     end_t = utime.ticks_add(t, hold_us)
                                     brew_data.set_mode('pre-infusion main')

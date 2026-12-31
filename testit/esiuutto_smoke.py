@@ -1492,11 +1492,16 @@ def main():
 
     # Iskuloki (IS-rivi, V-3601): pidon jokainen jakso rivilla, tila sama kuin pinnin toteutuneet kaannokset (pin_log)
     is_rec, is_f = [], F.Iskuajastin.isku_rivi
+    off_rec, nx_f = [], F._c1x_next              # (aika, kohdan etaisyys reunasta): paatoskohdan siirto pidossa
 
     def is_spy(self, n, t_ms, p):
         r = is_f(self, n, t_ms, p)
         if r: is_rec.append((n, self.t, r))
         return r
+
+    def nx_spy(utime, clock, s, off):
+        off_rec.append((utime.ticks_us(), off))
+        return nx_f(utime, clock, s, off)
 
     def pin_at(pl, t):
         on = 0
@@ -1506,13 +1511,13 @@ def main():
         return on
 
     for noisy in (False, True):
-        del is_rec[:]
+        del is_rec[:], off_rec[:]
         bd = c1x_brew(brew_bd('25b', 160, noisy))
-        F.Iskuajastin.isku_rivi = is_spy
+        F.Iskuajastin.isku_rivi, F._c1x_next = is_spy, nx_spy
         try:
             txt, stamps = run_brew(bd, 16.0, bim=1, seed=160, stall_hz=5.0 if noisy else 0.0)
         finally:
-            F.Iskuajastin.isku_rivi = is_f
+            F.Iskuajastin.isku_rivi, F._c1x_next = is_f, nx_f
         lab = '24 IS-rivi %s' % ('kohina' if noisy else 'kohinaton')
         rows = [l for l in txt.splitlines() if l.startswith('IS ')]
         pat = re.compile(r'IS \d+( [012],-?\d+,-?\d+,-?\d+,-?\d+){5} z=-?\d+$')
@@ -1538,6 +1543,18 @@ def main():
         check('%s: etumatka > 0, myöhästymä ≤ CX_LATE_US, poikkeama alle puoli jaksoa, paine pidossa' % lab,
               rng and 0 < rng[0][0] and rng[0][1] < 100000 and rng[1][1] <= CL.CX_LATE_US and
               max(map(abs, rng[2])) < 10000 and 6000 < rng[3][0] and rng[3][1] < 10000, str(rng))
+        # Paatoskohdan siirto (EB_HOLD_SHIFT_US): vain uuton pidossa, enintaan EU_SHIFT_STEP_US jaksoa kohti
+        eu_t = [t for t, l in stamps if l.startswith('EU_END ')][0]
+        pre = [o - F.EU_OFF_US for t, o in off_rec if t <= eu_t]
+        sh = [o - F.EU_OFF_US for t, o in off_rec if t > eu_t]
+        st = [b - a for a, b in zip(sh, sh[1:])]
+        check('%s: päätöskohdan siirto esiuutossa 0' % lab, pre and not any(pre), '%d kohtaa' % len(pre))
+        check('%s: siirto nousee pidossa ≤ EU_SHIFT_STEP_US jaksoa kohti tavoitteeseen ja pysyy' % lab,
+              sh and sh[0] == 0 and sh[-1] == F.EB_HOLD_SHIFT_US and min(st) >= 0 and max(st) <= F.EU_SHIFT_STEP_US,
+              'alku %d, loppu %d, askel %d-%d us' % (sh[0], sh[-1], min(st), max(st)) if st else 'ei kohtia')
+        pk = [c[3] for c in cells][10:]
+        check('%s: IS-rivin poik = siirto (±500 us)' % lab, pk and max(abs(x - F.EB_HOLD_SHIFT_US) for x in pk) <= 500,
+              '%s-%s us, alku %s' % (min(pk or [0]), max(pk or [0]), [c[3] for c in cells][:8]))
 
     r24 = []
     for seed in range(170, 170 + N8_NOISE):
