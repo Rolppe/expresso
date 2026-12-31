@@ -350,6 +350,8 @@ EB_START_MS = 3000           # varalla: kayra alkaa mitatusta paineesta, jos eht
 EB_G_MIN = 8.0               # suoran G vahintaan, nousun alku ja oppi (V-5137): pienempi tekee D:sta liian suuren ja pito heiluu. Malli:
                              # G 4,7 / 6 / 8 / 12 -> pidon sd 0,72 / 0,61 / 0,22 / 0,15 bar, oikea pienin G 8,5 (testit/opin_alaraja_sim.py)
 EB_G_HOLD_K = 0.7            # EU_KD_G_HOLD ja EB_PI_G0/G1 on viritetty ~4 barin katkaisun G:lla, nousun suoran G on ~1,4 x se (T81, malli)
+EB_ISKU_BAR = 0.7            # yhden iskun nosto (T88): laitteen lokeista 0,75-0,76 bar (iskuvaste_loki.py), malli sietaa 0,5-0,9
+EB_ISKU_N = 4                # jaksoa paatoksesta paineeseen (laite 3-4)
 EB_G_MIN_N = 15              # G:n oppi vahintaan nain monesta suoran jaksosta
 EB_COAST_S0 = 0.2            # jalkinousun oletus: nousu 2,5 -> 8 on aina nopea (TS-rivit 7-21 bar/s), sama kuin EU_COAST_FAST_S0
 EB_RAMP_BAR_PER_S = 4.0      # loppunoston ramppi kuten vaiheessa 2, mutta 4 bar/s: vuoto 8 barissa on nopea (p/vuoto 0,2-1,8 s),
@@ -358,10 +360,12 @@ EB_RAMP_BAR_PER_S = 4.0      # loppunoston ramppi kuten vaiheessa 2, mutta 4 bar
 EB_G_MAX = 60.0              # suoran G enintaan: 50 iskua/s x isku 8 barissa 0,34-0,93 bar = 17-47 (laitteella 5-44). Suurempi tai
                              # negatiivinen = tarve ei kuvaa nousua (V-5133: vuoto alkoi vasta pidossa, G 249), eika siita opita
 EB_TAU_MAX = 30.0
-EB_KP, EB_KI_X = 0.2, 3.0    # P ja integraalin kerroin (EU_KI x tama) vaiheissa 3-4 (TILAUS-C: kuristimen kaanto). Malli (kaanto
+EB_KP, EB_KI_X = 0.2, 6.0    # P ja integraalin kerroin (EU_KI x tama) vaiheissa 3-4 (TILAUS-C: kuristimen kaanto). Malli (kaanto
                              # tarve 0,3 -> 0,6 -> 0,2 askeleena, kohina, 6 siementa): kaistalle +-0,3 bar KI x 1: 1,5-1,6 s,
                              # x 2: 0,8-0,9, x 3: 0,6, x 4: 0,5 s; pidon sd 0,095 / 0,093 / 0,105 / 0,110. KP 0,3-0,5 heiluttaa
                              # (sd 0,16-0,20, notkahdus pidon alussa -0,9...-1,1): iskun vahvistus 8 barissa ~3 x 2,5 barin
+                             # 3 -> 6 (T88): integraali on decide_predin tarve, ja kerroin 3 jatti kaannon hitaaksi: kaannot 1,2 / 1,1 s,
+                             # kerroin 6: 0,7 / 0,8 s, pidon sd 0,12 / 0,13 (testit/iskuraja_kaanto_sim.py)
 EB_PI_G0, EB_PI_G1 = 20.0, 24.0  # P ja I pidossa katkaisun G:n mukaan: G0:aan asti EB_KP ja EB_KI_X, G1:sta puolet, valilla
                              # suoraan. Uuttoasennossa isku on ~1 bar ja tayden vahvistuksen pito heiluu: laite 5b5bd14 G 25,7,
                              # piikit 11,6-11,9 bar; testit/vaimennus_malli.py, viive 40 ms: pidon sd 0,45 -> 0,23. Kaannon malli
@@ -453,6 +457,7 @@ class Iskuajastin:
     def reset_stage(self):
         self.pump_next = True
         self.acc = 0.0
+        self.sent = 0             # viimeisten EB_ISKU_N paatoksen iskut bitteina (decide_pred)
         self.strokes = self.removed = self.skips10 = self.skips20 = self.late = self.miss = self.late_max = 0
 
     def next_slot(self, s):
@@ -580,6 +585,17 @@ class Iskuajastin:
         self.acc = max(-1.0, self.acc + us)
         self.pump_next = self.acc >= 1.0
         if self.pump_next: self.acc -= 1.0
+
+    def decide_pred(self, p, sp, need):
+        """Seuraavan kohdan paatos paineesta (TILAUS-ISKU-RAJA, uuton nousu ja pito): isku aina, kun ennustettu paine on
+        alle asetusarvon, muuten ei koskaan. Ennuste = p + matkalla olevat iskut - vuoto viiveen aikana (need = iskuosuus)."""
+        n, h = 0, self.sent
+        while h:
+            n += h & 1
+            h >>= 1
+        self.pump_next = p + EB_ISKU_BAR * (n - EB_ISKU_N * max(0.0, min(1.0, need))) < sp
+        self.sent = ((self.sent << 1) | (1 if self.pump_next else 0)) & ((1 << EB_ISKU_N) - 1)
+        self.acc = 0.0
 
     def decide_const(self, on):
         """Seuraavan kohdan paatos kuviosta (kuristin: vakiotaajuus). Myohastyneen poiston velka (acc < 0) maksetaan
@@ -1214,9 +1230,10 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                             dh_s += us; dh_n += 1
                             if l_s0 is None: l_s0, l_r0 = ia.strokes, ia.removed
 
-                # Seuraava jakso paatetaan nyt (delta-sigma); tama jakso toimi jo yllä.
+                # Seuraava jakso paatetaan nyt; tama jakso toimi jo yllä. Esiuutto delta-sigmalla, uutto ennustetusta paineesta
                 if ds:
-                    ia.decide_ds(us)
+                    if phase >= 3: ia.decide_pred(p, sp, uff + EU_KI * integ)
+                    else: ia.decide_ds(us)
                 # Kirjanpito, tauon alku ja seuraava paatoskohta (Iskuajastin, sama kuin kuristimessa)
                 r = ia.book(t, p)
                 if ia.stroked:

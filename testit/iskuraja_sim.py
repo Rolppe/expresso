@@ -6,6 +6,7 @@ suora5 = sama 5 jakson keskiarvosta p5
 enn   = sama ennustetusta paineesta: p + matkalla olevat iskut - vuoto viiveen aikana (iskun koko mallista x kerroin)
 kiin  = enn, jossa isku on vakio k (bar) ja viive n jaksoa kuten laitteessa voisi olla (iskuvaste_loki.py: 0,70-0,76 bar,
         vaikutus 2-3 jaksoa iskukohdasta = 3-4 jaksoa paatoksesta)
+koodi = laiteohjelmiston oma paatos (decide_pred), pitaa olla sama kuin kiin0.7/4; nyky = delta-sigma ennen T88:aa
 Ajo: python3 iskuraja_sim.py [siemenia] [kiin]      kiin = nyky, suora ja kiin-saannot, tapauksina myos painekahvan tarpeet
 """
 import math, multiprocessing, os, sys
@@ -13,7 +14,7 @@ import esiuutto_smoke as S
 F, U = S.F, S.U
 VAR = (('nyky', 0), ('suora', 0), ('suora5', 0), ('enn', 1.0), ('enn', 0.6), ('enn', 1.5))
 VAR_K = (('nyky', 0), ('suora', 0), ('kiin', (0.7, 3)), ('kiin', (0.7, 4)), ('kiin', (0.7, 5)), ('kiin', (0.5, 4)),
-         ('kiin', (0.9, 4)))
+         ('kiin', (0.9, 4)), ('koodi', 0))
 KAHVA = {'kahva16': 0.16, 'kahva36': 0.36}     # pidon tarve painekahvalla klo 23.33 ja 22.44 (T91)
 N_VIIVE = 4            # jaksoja paatoksesta mittaukseen (arvio): kohta 1-2 + iskun viive 40 ms + jakson keskiarvo
 
@@ -30,14 +31,13 @@ def aja(a):
     bd = S.brew_bd('kasvu', seed, True, turns)
     bd.temperature_sensor, bd.eu_c1x = S.C1Exec(), 1
     bd.eb_g, bd.eb_tau, bd.eb_x = g, 0.9, 0.0
-    pl, rec, hist, orig = bd.plant, [], [], F.Iskuajastin.decide_ds
+    pl, rec, hist, orig = bd.plant, [], [], F.Iskuajastin.decide_pred
 
-    def decide(self, us):
+    def decide(self, p_, sp_, need):
         L = sys._getframe(1).f_locals
-        ph = L.get('phase')
-        if ph not in (3, 4): return orig(self, us)
         p, sp = L['p'], L['sp']
-        if nimi == 'nyky': orig(self, us)
+        if nimi == 'nyky': self.decide_ds(L['us'])
+        elif nimi == 'koodi': orig(self, p_, sp_, need)
         else:
             x = p
             if nimi == 'suora5': x = L['p5']
@@ -49,9 +49,9 @@ def aja(a):
         hist.append(1 if self.pump_next else 0)
         rec.append((U.us, sp, p, pl.p + pl.pf, self.pump_next))
 
-    F.Iskuajastin.decide_ds = decide
+    F.Iskuajastin.decide_pred = decide
     try: txt, stamps = S.run_brew(bd, 14.0, bim=1, seed=seed)
-    finally: F.Iskuajastin.decide_ds = orig
+    finally: F.Iskuajastin.decide_pred = orig
     tc = [t for t, x in stamps if x.startswith('EB_CURVE')][0]
     th = [t for t, x in stamps if x.startswith('EB_HOLD')]
     base, rad = S.num(txt, 'EB_CURVE', 'base'), S.num(txt, 'EB_START', 'rad')
