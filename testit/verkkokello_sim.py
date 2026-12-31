@@ -185,6 +185,9 @@ class KF3Clock:
             # joka ikkunassa, kun ramppi pysähtyy äkisti (ramppi20mHz, 23.9.2026).
             self.clamped += 1; self.T = max(T_MIN, min(T_MAX, self.T))
             if (self.T >= T_MAX and self.d > 0) or (self.T <= T_MIN and self.d < 0): self.d = 0.0
+            # Rajattu T ei ole mitattu arvo: sen epävarmuus palaa alkuarvoon (laitekoodin muutos a01c431, V-3601).
+            self.P[1][1] = 45.0 ** 2
+            self.P[0][1] = self.P[1][0] = self.P[1][2] = self.P[2][1] = 0.0
 
     def pump_restart(self):
         pass
