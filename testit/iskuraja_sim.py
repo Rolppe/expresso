@@ -1,0 +1,85 @@
+"""TILAUS-ISKU-RAJA (T88): iskun paatos suoraan paineesta vastaan delta-sigma, uuton nousu ja pito (vaiheet 3-4).
+
+nyky  = delta-sigma (decide_ds)
+suora = isku aina, kun jakson paine p < sp, ei koskaan, kun p >= sp
+suora5 = sama 5 jakson keskiarvosta p5
+enn   = sama ennustetusta paineesta: p + matkalla olevat iskut - vuoto viiveen aikana (iskun koko mallista x kerroin)
+Ajo: python3 iskuraja_sim.py [siemenia]
+"""
+import math, multiprocessing, os, sys
+import esiuutto_smoke as S
+F, U = S.F, S.U
+VAR = (('nyky', 0), ('suora', 0), ('suora5', 0), ('enn', 1.0), ('enn', 0.6), ('enn', 1.5))
+N_VIIVE = 4            # jaksoja paatoksesta mittaukseen (arvio): kohta 1-2 + iskun viive 40 ms + jakson keskiarvo
+
+
+def aja(a):
+    nimi, k, tapaus, seed, g = a
+    if tapaus == 'kasvu':
+        S.STATES8['kasvu'] = (0.27, S.tau_for_need8(0.27, 0.25))
+        turns = [(us, S.tau_for_need8(0.27, n)) for us, n in ((600000, 0.47), (1200000, 0.6), (2500000, 0.83))]
+    else:
+        S.STATES8['kasvu'] = (0.27, S.tau_for_need8(0.27, 0.5))
+        turns = None
+    bd = S.brew_bd('kasvu', seed, True, turns)
+    bd.temperature_sensor, bd.eu_c1x = S.C1Exec(), 1
+    bd.eb_g, bd.eb_tau, bd.eb_x = g, 0.9, 0.0
+    pl, rec, hist, orig = bd.plant, [], [], F.Iskuajastin.decide_ds
+
+    def decide(self, us):
+        L = sys._getframe(1).f_locals
+        ph = L.get('phase')
+        if ph not in (3, 4): return orig(self, us)
+        p, sp = L['p'], L['sp']
+        if nimi == 'nyky': orig(self, us)
+        else:
+            x = p
+            if nimi == 'suora5': x = L['p5']
+            if nimi == 'enn':
+                isku = k * pl.delta / pl.kappa(max(p, 0.5))
+                tarve = max(0.0, min(1.0, L['uff'] + F.EU_KI * L['integ']))
+                x = p + isku * (sum(hist[-N_VIIVE:]) - N_VIIVE * tarve)
+            self.pump_next, self.acc = x < sp, 0.0
+        hist.append(1 if self.pump_next else 0)
+        rec.append((U.us, sp, p, pl.p + pl.pf, self.pump_next))
+
+    F.Iskuajastin.decide_ds = decide
+    try: txt, stamps = S.run_brew(bd, 14.0, bim=1, seed=seed)
+    finally: F.Iskuajastin.decide_ds = orig
+    tc = [t for t, x in stamps if x.startswith('EB_CURVE')][0]
+    th = [t for t, x in stamps if x.startswith('EB_HOLD')]
+    base, rad = S.num(txt, 'EB_CURVE', 'base'), S.num(txt, 'EB_START', 'rad')
+    pr = [(t, v) for t, v in S.p100(pl.probe) if t >= tc]
+    e = [v - F._eb_ramp(base, F.EB_RAMP_BAR_PER_S, 8.0, (t - tc) / 1e6, rad, F.EB_FOOT_S)[0]
+         for t, v in pr if t <= tc + 3500000]
+    loppu = [v for t, v in pr if t > tc + 5000000]
+    ka = sum(loppu) / len(loppu)
+    r = [x for x in rec if x[0] >= tc]
+
+    def osuus(i, alle, isku):
+        n = [x for x in r if (x[i] < x[1]) == alle]
+        return 100.0 * sum(1 for x in n if x[4] == isku) / max(1, len(n))
+
+    return (min(e), max(e), math.sqrt(sum(x * x for x in e) / len(e)), max(v for _, v in pr), ka,
+            math.sqrt(sum((v - ka) ** 2 for v in loppu) / len(loppu)),
+            osuus(2, True, False), osuus(2, False, True), osuus(3, True, False), osuus(3, False, True), 0 if th else 1)
+
+
+def main():
+    n = int(sys.argv[1]) if len(sys.argv) > 1 else 12
+    js = [(v, k, tap, 260 + s, g) for tap in ('kasvu', 'tasainen') for g in (15.0, 30.0) for v, k in VAR for s in range(n)]
+    with multiprocessing.get_context('fork').Pool(os.cpu_count() or 1) as pool: res = pool.map(aja, js, chunksize=1)
+    print('alitus, yli = pahin (nousu 3,5 s), rms = ka, max = pahin, pito ka/sd = 5 s kayran alusta loppuun')
+    print('vali/lisa = % jaksoista: alla ilman iskua / ylla isku; M = mitattu p, T = mallin tosi paine paatoshetkella')
+    print('%-9s %3s %-10s %6s %6s %5s %6s %6s %5s | %5s %5s | %5s %5s | eipitoa' % (
+        'tapaus', 'G', 'saanto', 'alitus', 'yli', 'rms', 'max', 'pito', 'sd', 'valiM', 'lisaM', 'valiT', 'lisaT'))
+    for i in range(0, len(js), n):
+        v, k, tap, _, g = js[i]
+        z = list(zip(*res[i:i + n]))
+        m = [sum(x) / len(x) for x in z]
+        print('%-9s %3.0f %-10s %6.2f %6.2f %5.2f %6.2f %6.2f %5.2f | %5.1f %5.1f | %5.1f %5.1f | %d' % (
+            tap, g, v + ('x%.1f' % k if k else ''), min(z[0]), max(z[1]), m[2], max(z[3]), m[4], m[5],
+            m[6], m[7], m[8], m[9], sum(z[10])))
+
+
+if __name__ == '__main__': main()
