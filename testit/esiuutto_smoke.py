@@ -424,6 +424,8 @@ class BrewData:
     # run_shot (EXPRESSO-UUTTO-8BAR): uutto 8 bar, vanha polku lukee paineen PressureSensor.sample_average:lla
     brew_p, brew_method, pre_infusion_method, learned_ff_brew, weight_a, weight_b = 8.0, 0, 1, 0.5, 0.0, 0.0
     def get_brew_pressure(self): return self.brew_p
+    brew_round_time = 2.0
+    def get_brew_round_time(self): return self.brew_round_time
     def get_pre_infusion_mode(self): return True
     def get_flow_mode(self): return False
     def set_pump_ratio(self, r): self.pump_ratio = r
@@ -1489,6 +1491,18 @@ def main():
         co[path] = bd.eb_coast_s
     check('24 c1x: opittu jälkinousu (eb_coast_s) sama kuin vanhalla polulla (±0,015 s)', abs(co[1] - co[0]) <= 0.015,
           'c1x %.3f, vanha %.3f' % (co[1], co[0]))
+
+    # Kaaren saato (brt:, T56): rampin loppu kestaa asetetun ajan, ja ylitys pysyy alle 0,6 bar koko alueella
+    th = {}
+    for rt in (1.0, 2.0, 6.0):
+        bd = c1x_brew(brew_bd('25b', 160, False))
+        bd.brew_round_time = rt
+        txt, stamps = run_brew(bd, 24.0, bim=1, seed=160)
+        th[rt] = brew_metrics(bd, txt, stamps, 1)
+    check('24 kaari: pito alkaa asetuksen verran myöhemmin (±0,3 s)',
+          abs(th[2.0]['t_hold'] - th[1.0]['t_hold'] - 1.0) <= 0.3 and abs(th[6.0]['t_hold'] - th[1.0]['t_hold'] - 5.0) <= 0.3,
+          str([round(m['t_hold'], 2) for m in th.values()]))
+    check('24 kaari: ylitys < 0,6 bar', all(m['over'] < 0.6 for m in th.values()), str([round(m['over'], 2) for m in th.values()]))
 
     # Iskuloki (IS-rivi, V-3601): pidon jokainen jakso rivilla, tila sama kuin pinnin toteutuneet kaannokset (pin_log)
     is_rec, is_f = [], F.Iskuajastin.isku_rivi

@@ -32,7 +32,7 @@ DENY_LOG_MS = 10000
 ALLOWED_EXACT = ('sync', 'get:settings', 'settings?', 'brew_log?', 'brew_log:get', 'tare', 'sub', 'stby?', 'peq?',
                  'heat:on', 'heat:off',        # the app's Heating switch
                  'descale', 'descale:rinse')   # never start the pump alone: each phase waits for the brew switch
-ALLOWED_PREFIX = ('brew_log:ack', 'stby:', 'stbt:', 'pit:', 'srt:', 'bt:', 'devt:', 'steam:', 'pip:', 'bp:', 'spl:', 'sph:', 'spmin:', 'spmax:', 'stmax:', 'stm:', 'svt:', 'svr:', 'fhu:', 'pcal:', 'cal:', 'ptrig:', 'pitrig:', 'peq:')
+ALLOWED_PREFIX = ('brew_log:ack', 'stby:', 'stbt:', 'pit:', 'srt:', 'bt:', 'devt:', 'steam:', 'pip:', 'bp:', 'brt:', 'spl:', 'sph:', 'spmin:', 'spmax:', 'stmax:', 'stm:', 'svt:', 'svr:', 'fhu:', 'pcal:', 'cal:', 'ptrig:', 'pitrig:', 'peq:')
 _SYNC = ('sync', 'get:settings', 'settings?')
 
 

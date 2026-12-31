@@ -548,6 +548,14 @@ def handle_command(brew_data, command):
         except Exception:
             pass
 
+    elif command.startswith('brt:'):
+        # Seconds of the curve between the brew ramp and the hold (T56)
+        try:
+            brew_data.set_brew_round_time(_float_arg(command))
+            updated = True
+        except Exception:
+            pass
+
     elif command.startswith('wrise:'):
         # How much the tray may gain during a single test shot, 0 = off (18.9.2026)
         try:

@@ -192,11 +192,11 @@ check('dev, key and non-app commands denied, not run',
       all(x['r'] == 'denied' for x in acks()) and not any(c in RUN for c in ('tshot:30', 'dev:safe', 'wifi:key?')))
 send('zzz', 20)
 check('non-app command -> denied', acks() == [{'type': 'ack', 'seq': 20, 'r': 'denied'}] and 'zzz' not in RUN)
-for i, c in enumerate(('stby:30', 'stbt:90', 'pit:5', 'srt:4', 'pip:2.5', 'bp:9', 'fhu:on', 'pcal:end', 'tare',
+for i, c in enumerate(('stby:30', 'stbt:90', 'pit:5', 'srt:4', 'pip:2.5', 'bp:9', 'brt:3', 'fhu:on', 'pcal:end', 'tare',
                        'cal:cancel', 'brew_log:ack:3', 'get:settings', 'settings?')):
     send(c, 30 + i)
 ok_all = acks()
-check('every app command allowed', len(ok_all) == 13 and all(x['r'] in ('ok', 'updated') for x in ok_all), ok_all)
+check('every app command allowed', len(ok_all) == 14 and all(x['r'] in ('ok', 'updated') for x in ok_all), ok_all)
 # The app's Heating switch: denied over Wi-Fi until 31.12.2026, so the switch sprang back
 HEAT = [W.allowed(c) for c in ('heat:on', 'heat:off', 'heat:', 'heat:x')]
 check('heat:on and heat:off allowed, nothing else with that prefix', HEAT == [True, True, False, False], HEAT)

@@ -129,6 +129,16 @@ def test_commands():
     check('C10 heat:off switches heating off and is saved', commands.handle_command(bd, 'heat:off') is True and bd.get_heat_off() is True)
     check('C11 heat:on switches heating back on', commands.handle_command(bd, 'heat:on') is True and bd.get_heat_off() is False)
 
+    check('C12 brew curve time is 2.0 s by default', bd.get_brew_round_time() == 2.0)
+    check('C13 brt:3.5 sets it', commands.handle_command(bd, 'brt:3.5') is True and bd.get_brew_round_time() == 3.5)
+    lim = []
+    for c in ('brt:0.2', 'brt:99'):
+        commands.handle_command(bd, c)
+        lim.append(bd.get_brew_round_time())
+    check('C14 brt: stays inside 1.0-6.0 s', lim == [1.0, 6.0])
+    commands.handle_command(bd, 'brt:abc')
+    check('C15 a broken brt: changes nothing', bd.get_brew_round_time() == 6.0)
+
 def test_settings_persistence():
     bd = make_bd()
     bd.set_pre_infusion_trigger_mode(True)
@@ -137,6 +147,7 @@ def test_settings_persistence():
 
     # Save to dummy file
     bd.set_heat_off(True)
+    bd.set_brew_round_time(4.5)
     functions.save_settings(bd, json)
     with open('settings.txt') as f:
         data = json.load(f)
@@ -151,6 +162,7 @@ def test_settings_persistence():
     check('S4 loaded threshold is 0.20', abs(bd2.get_pre_infusion_trigger_threshold() - 0.20) < 1e-4)
     check('S4b loaded peq is True', bd2.get_idle_pressure_equalize_mode() is True)
     check('S4c heat_off survives a restart', data.get('heat_off') is True and bd2.get_heat_off() is True)
+    check('S4d brew curve time survives a restart', bd2.get_brew_round_time() == 4.5)
 
     # Cleanup settings.txt
     try: os.remove('settings.txt')
@@ -171,7 +183,7 @@ def test_ble_payloads():
     check('B3 p1 has pre_infusion_trigger_mode', 'pre_infusion_trigger_mode' in p1 and p1['pre_infusion_trigger_mode'] is True)
     check('B4 p2 has pre_infusion_trigger_threshold', 'pre_infusion_trigger_threshold' in p2 and p2['pre_infusion_trigger_threshold'] == 0.30)
     check('B5 p2 has peq_mode', 'peq_mode' in p2 and p2['peq_mode'] is True)
-    check('B6 p3 has heat_off', p3 == {'heat_off': True})
+    check('B6 p3 has heat_off and the brew curve time', p3 == {'heat_off': True, 'brew_round_time': 2.0})
 
 def test_detector_threshold():
     det = FirstDropDetector(threshold=0.25)

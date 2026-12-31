@@ -184,7 +184,7 @@ EU_RATE_FAST = 8.0           # bar/s: tata nopeampi nousu ei ole huuhtelu (katka
 EU_RAMP_BAR_PER_S = 2.0      # sama loppunoston ramppi kuin pre_infusion
 EU_ROUND_BAR = 1.0           # TILAUS-PYORISTYS (kayttaja 30.12.2026): rampin viimeinen 1 bar hidastuu tasaisesti nollaan
 EU_ROUND_S = 1.0             # tassa ajassa esiuutossa (_eu_ramp)
-EB_ROUND_S = 2.0             # ja tassa uutossa (V-3601, J20 31.12.2026): 1 s:lla viimeinen 1 bar meni ohi 1-2 iskulla
+                             # Uutossa asetus brew_round_time (brt:, T56), oletus 2,0 s (J20 31.12.2026): 1 s:lla meni ohi 1-2 iskulla
 EU_RAMP_FF_MAX = 0.5         # rampin oman myotakytkennan yläraja (duty)
 EU_GAS_ABS = 1.0             # bar: ilmanpaine, absoluuttinen = mitattu + tama
 EU_GAS_EXP = 2.0             # rampin vahvistus G_katkaisu x ((abs sp) / (abs katkaisu))^tama; 0 = ei kaasujoustoa
@@ -974,6 +974,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     kp_n, ki_n, kp_t, ki_t = EB_KP, EB_KI_X, max(EB_KP, EU_KP_TAIL), max(EB_KI_X, EU_KI_TAIL_X)
                     if c1x: kp_t = EB_C1X_KP_TAIL
                     target = brew_data.get_brew_pressure()
+                    eb_round_s = brew_data.get_brew_round_time()
                     # Uuton tarpeen ensiarvio taman ajon esiuuton tarpeesta (sama kuristin samassa ajossa): tarve ~ p^0,8
                     # (testit/uutto8_sovitus.py, EB_LEAK_N). Edellisen uuton suhde uuton ja esiuuton tarpeen valilla (eb_x)
                     # korvaa sen, kun se on opittu.
@@ -1078,12 +1079,12 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         # Mitatusta p5:sta, ei ennusteesta (_eu_after_rise): ennuste paatti rampin kesken pyoristyksen (EU_ROUND_BAR,
                         # V-3601 30.12.2026). Matkalla olevat iskut hoitaa rampin hidastuva loppu
                         if phase == 3 and coast_open and p5 < target and \
-                                p5 > _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6, EB_ROUND_S)[0]:
+                                p5 > _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6, eb_round_s)[0]:
                             # Uuton jalkinousu karkaa rampin edelle, ja saato notkautti paineen takaisin rampille: ramppi alkaa
                             # uudelleen mitatusta paineesta, kuitenkin niin etta koko pyoristys jaa jaljelle (V-3601, J20)
                             ramp_base, ramp_t = min(p5, target - EU_ROUND_BAR), t
                         sp, ramp_v = _eu_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6,
-                                              EB_ROUND_S if phase == 3 else EU_ROUND_S)
+                                              eb_round_s if phase == 3 else EU_ROUND_S)
                         if not ramp_done and not coast_open and p5 >= target - EU_HOLD_TOL_BAR:
                             ramp_done = True
                             if stage_b and bh_w0 is not None:
@@ -1273,7 +1274,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                 # Esto koskee molempia haaroja (c1x ohitti sen, B-jono 17.12.2026). Vain vaiheessa 3: pito voi alkaa ajetusta rampista
                 # ilman ramp_donea, ja silloin esto jatkui koko pidon (esiuutto_smoke 19: 11-12 automaattista keruuta)
                 # Ylaraja: keruu sallitaan EU_GC_APPROACH_MS:n jalkeen (V-3601, laite 30.12.2026) kummankin haaran omilla ehdoilla
-                # alla. Pyoristetty loppu (EU_ROUND_S, EB_ROUND_S) kestaa 1-2 s: ilman ylarajaa keko tayttyi siina (esiuutto_smoke 19)
+                # alla. Pyoristetty loppu (EU_ROUND_S, brew_round_time) kestaa sekunteja: ilman ylarajaa keko tayttyi siina (esiuutto_smoke 19)
                 gc_approach = phase == 3 and not ramp_done and p5 >= target - EU_GC_RUN_MARGIN_BAR and \
                     utime.ticks_diff(t, gc_t) < EU_GC_APPROACH_MS * 1000
                 on_run = stage_b and ia.relay and ia.pump_next and ia.pend_on is None
@@ -4229,6 +4230,7 @@ def save_settings(brew_data, json_module):
         'pressure_soft_release_mode': pressure_soft_release_mode,
         'fast_heatup_mode'          : fast_heatup_mode,
         'brew_pressure'             : brew_pressure,
+        'brew_round_time'           : getattr(brew_data, 'brew_round_time', 2.0),
         'pre_infusion_pressure'     : pre_infusion_pressure,
         'steam_pressure_low'        : getattr(brew_data, 'get_steam_valve_trigger', lambda: getattr(brew_data, 'steam_pressure_low', 1.8))(),
         'steam_valve_trigger'       : getattr(brew_data, 'get_steam_valve_trigger', lambda: getattr(brew_data, 'steam_valve_trigger', 1.8))(),
@@ -4369,6 +4371,11 @@ def load_settings(json_module, brew_data):
             brew_data.set_brew_pressure(data.get('brew_pressure'))
         except Exception as e:
             print('settings.txt brew_pressure: %s' % e)
+    if data.get('brew_round_time') is not None:
+        try:
+            brew_data.set_brew_round_time(data.get('brew_round_time'))
+        except Exception as e:
+            print('settings.txt brew_round_time: %s' % e)
     if data.get('pre_infusion_pressure') is not None:
         try:
             brew_data.set_pre_infusion_pressure(data.get('pre_infusion_pressure'))

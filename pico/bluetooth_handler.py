@@ -167,7 +167,8 @@ def settings_payloads(brew_data):
         'pre_infusion_trigger_threshold': getattr(brew_data, 'get_pre_infusion_trigger_threshold', lambda: 0.25)(),
         'peq_mode': getattr(brew_data, 'get_idle_pressure_equalize_mode', lambda: False)()
     }, {
-        'heat_off': getattr(brew_data, 'heat_off', False)
+        'heat_off': getattr(brew_data, 'heat_off', False),
+        'brew_round_time': getattr(brew_data, 'brew_round_time', 2.0)
     })
 
 

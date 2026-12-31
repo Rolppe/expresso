@@ -95,6 +95,10 @@ class BrewStatsLogger:
 # on through a sensor fault. Checked in the setters so bt:, BLE and settings.txt all pass through it.
 SETPOINT_MAX_C = 150
 
+# Curve between the brew ramp and the hold (brt:, T56): under 1.0 s the curve would start steeper than the ramp (EU_RAMP_BAR_PER_S)
+BREW_ROUND_MIN_S = 1.0
+BREW_ROUND_MAX_S = 6.0
+
 # Dev mode brew temperature window (devt:on): the app slider range 40-110 C, inside SETPOINT_MAX_C
 DEV_BT_MIN_C = 40
 DEV_BT_MAX_C = 110
@@ -183,6 +187,7 @@ class BrewData:
         self.pre_heat_time      = 0
         self.boiler_temperature = 0
         self.brew_pressure      = 8
+        self.brew_round_time    = 2.0
         self.pre_infusion_pressure = 2.0
         self.pressure           = 0
         self.target_temperature = 0
@@ -544,6 +549,12 @@ class BrewData:
         self.setting_changed = True
 
 
+    def set_brew_round_time(self, seconds):
+        # Curve from the brew ramp to the hold: seconds for the last EU_ROUND_BAR (T56). App slider range
+        self.brew_round_time = min(BREW_ROUND_MAX_S, max(BREW_ROUND_MIN_S, float(seconds)))
+        self.setting_changed = True
+
+
     def set_pre_infusion_pressure(self, pre_infusion_pressure):
         # App slider range 1-4 bar
         self.pre_infusion_pressure = min(4.0, max(1.0, float(pre_infusion_pressure)))
@@ -691,6 +702,9 @@ class BrewData:
     
     
     # ===== GETTERS - TARGETS ====== #
+
+    def get_brew_round_time(self):
+        return self.brew_round_time
 
     def get_brew_pressure(self):
         brew_pressure = self.brew_pressure
