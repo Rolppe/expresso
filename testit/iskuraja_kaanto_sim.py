@@ -3,19 +3,26 @@
 
 int = uff + EU_KI*integ (hidas), p = + P-termi, u = koko saadin (P + D), kix = integraali x kerroin, ds = delta-sigma ennen T88:aa,
 obsM = tarve mitattuna viimeisesta M jaksosta (iskuraja_sim.mitattu_tarve), suodatus 0,15; o = kynnys 0,13 bar alempana
-Ajo: python3 iskuraja_kaanto_sim.py [siemenia]
+K/R = koodin saanto (EB_KI_X 6), EB_ISKU_BAR = K, mallin todellinen isku R bar 8 barissa
+Ajo: python3 iskuraja_kaanto_sim.py [siemenia] [koko]
 """
 import multiprocessing, os, sys
 import esiuutto_smoke as S
 from iskuraja_sim import mitattu_tarve
 F = S.F
 VAR = ('ds', 'int', 'p', 'u', 'kix2', 'kix3', 'kix2p', 'obs8', 'obs12', 'obs8o', 'obs12o')
+VAR_I = tuple('%.1f/%.2f' % (k, r) for r in (0.7, 0.84, 1.03) for k in (0.7, 0.8, 0.9))
+ISKU0 = F.EB_ISKU_BAR
 KI0, KT0 = 3.0, 3.0            # ennen T88:aa; koodissa EB_KI_X = 6 = kix2
 
 
 def aja(a):
     v, seed = a
-    x = 3.0 if 'kix3' in v else 2.0 if 'kix2' in v else 1.0
+    x = 3.0 if 'kix3' in v else 2.0 if 'kix2' in v or '/' in v else 1.0
+    k, r = map(float, v.split('/')) if '/' in v else (ISKU0, 0.0)
+    F.EB_ISKU_BAR, s25 = k, r * S.kappa8(8.0) if r else 0.27       # s25 = isku 2,5 barissa
+    tau = lambda n: S.tau_for_need8(s25, n)
+    S.STATES8['kaanto'] = (s25, tau(0.3))
     F.EB_KI_X, F.EU_KI_TAIL_X = KI0 * x, KT0 * x
     orig, st = F.Iskuajastin.decide_pred, {'h': [], 'n': None}
 
@@ -35,7 +42,7 @@ def aja(a):
 
     F.Iskuajastin.decide_pred = decide
     try:
-        bd = S.brew_bd('kaanto', seed, True, turns=[(4000000, S.TURN8[0.6]), (7000000, S.TURN8[0.2])])
+        bd = S.brew_bd('kaanto', seed, True, turns=[(4000000, tau(0.6)), (7000000, tau(0.2))])
         bd.temperature_sensor, bd.eu_c1x = S.C1Exec(), 1
         S.run_brew(bd, 19.0, bim=1, seed=seed, stall_hz=5.0)
     finally: F.Iskuajastin.decide_pred = orig
@@ -49,10 +56,11 @@ def aja(a):
 
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 8
-    js = [(v, s) for v in VAR for s in range(240, 240 + n)]
+    var = VAR_I if 'koko' in sys.argv else VAR
+    js = [(v, s) for v in var for s in range(240, 240 + n)]
     with multiprocessing.Pool(max(1, (os.cpu_count() or 4) - 2)) as pool: res = pool.map(aja, js, 1)
     print('saanto  kaanto1 ka/max >1s  kaanto2 ka/max >1s  ero1   ero2 | pito-8   sd  | huippu')
-    for i, v in enumerate(VAR):
+    for i, v in enumerate(var):
         z = list(zip(*res[i * n:(i + 1) * n]))
         ka = [sum(c) / n for c in z]
         print('%-7s  %.2f %.2f  %d/%d   %.2f %.2f  %d/%d  %+.3f %+.3f | %+.3f %.3f | %.2f' % (

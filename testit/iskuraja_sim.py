@@ -8,18 +8,21 @@ kiin  = enn, jossa isku on vakio k (bar) ja viive n jaksoa kuten laitteessa vois
         vaikutus 2-3 jaksoa iskukohdasta = 3-4 jaksoa paatoksesta)
 koodi = laiteohjelmiston oma paatos (decide_pred), pitaa olla sama kuin kiin0.7/4; nyky = delta-sigma ennen T88:aa
 obsM-x = decide_pred, tarve mitatusta vuodosta M jaksolta, kynnys x bar alempana; tosi0-x = sama mallin oikealla tarpeella
+kokoK/R = decide_pred, EB_ISKU_BAR = K, mallin todellinen isku R bar 8 barissa (laite 0,84 ja 1,03: iskuvali_loki.py)
 tarve = pidon mediaani, vali3 = % iskuvaleista enintaan 3 jaksoa
-Ajo: python3 iskuraja_sim.py [siemenia] [kiin | tarve]      kiin = nyky, suora ja kiin-saannot, tapauksina myos painekahvan tarpeet
+Ajo: python3 iskuraja_sim.py [siemenia] [kiin | tarve | koko]      kiin = nyky, suora ja kiin-saannot, tapauksina myos painekahvan tarpeet
 """
 import math, multiprocessing, os, sys
 import esiuutto_smoke as S
 F, U = S.F, S.U
+ISKU0 = F.EB_ISKU_BAR
 VAR = (('nyky', 0), ('suora', 0), ('suora5', 0), ('enn', 1.0), ('enn', 0.6), ('enn', 1.5))
 VAR_K = (('nyky', 0), ('suora', 0), ('kiin', (0.7, 3)), ('kiin', (0.7, 4)), ('kiin', (0.7, 5)), ('kiin', (0.5, 4)),
          ('kiin', (0.9, 4)), ('koodi', 0))
 KAHVA = {'kahva16': 0.16, 'kahva36': 0.36}     # pidon tarve painekahvalla klo 23.33 ja 22.44 (T91)
 VAR_T = (('nyky', 0), ('koodi', 0), ('obs', (8, 0.0)), ('obs', (12, 0.0)), ('obs', (8, 0.13)), ('obs', (12, 0.13)),
          ('tosi', (0, 0.0)), ('tosi', (0, 0.13)), ('tosi', (0, 0.2)))
+VAR_I = tuple(('koko', (k, r)) for r in (0.7, 0.84, 1.03) for k in (0.7, 0.8, 0.9))
 N_VIIVE = 4            # jaksoja paatoksesta mittaukseen (arvio): kohta 1-2 + iskun viive 40 ms + jakson keskiarvo
 
 
@@ -32,13 +35,15 @@ def mitattu_tarve(h, m):
 
 def aja(a):
     nimi, k, tapaus, seed, g = a
+    F.EB_ISKU_BAR = k[0] if nimi == 'koko' else ISKU0
+    s25 = k[1] * S.kappa8(8.0) if nimi == 'koko' else 0.27      # isku 2,5 barissa
     if tapaus == 'kasvu':
-        S.STATES8['kasvu'] = (0.27, S.tau_for_need8(0.27, 0.25))
-        turns = [(us, S.tau_for_need8(0.27, n)) for us, n in ((600000, 0.47), (1200000, 0.6), (2500000, 0.83))]
+        S.STATES8['kasvu'] = (s25, S.tau_for_need8(s25, 0.25))
+        turns = [(us, S.tau_for_need8(s25, n)) for us, n in ((600000, 0.47), (1200000, 0.6), (2500000, 0.83))]
     else:
-        S.STATES8['kasvu'] = (0.27, S.tau_for_need8(0.27, 0.5))
+        S.STATES8['kasvu'] = (s25, S.tau_for_need8(s25, 0.5))
         turns = None
-    if tapaus in KAHVA: S.STATES8['kasvu'] = (0.27, S.tau_for_need8(0.27, KAHVA[tapaus]))
+    if tapaus in KAHVA: S.STATES8['kasvu'] = (s25, S.tau_for_need8(s25, KAHVA[tapaus]))
     bd = S.brew_bd('kasvu', seed, True, turns)
     bd.temperature_sensor, bd.eu_c1x = S.C1Exec(), 1
     bd.eb_g, bd.eb_tau, bd.eb_x = g, 0.9, 0.0
@@ -49,7 +54,7 @@ def aja(a):
         L = sys._getframe(1).f_locals
         p, sp = L['p'], L['sp']
         if nimi == 'nyky': self.decide_ds(L['us'])
-        elif nimi == 'koodi': orig(self, p_, sp_, need)
+        elif nimi in ('koodi', 'koko'): orig(self, p_, sp_, need)
         elif nimi in ('obs', 'tosi'):     # k = (mittausikkuna, kynnyksen siirto alas bar); tosi = mallin oikea tarve
             if nimi == 'tosi': need = KAHVA.get(tapaus, 0.5)
             else:
@@ -100,8 +105,9 @@ def aja(a):
 def main():
     n = int(sys.argv[1]) if len(sys.argv) > 1 else 12
     tarve = 'tarve' in sys.argv
-    kiin = tarve or 'kiin' in sys.argv
-    var = VAR_T if tarve else VAR_K if kiin else VAR
+    koko = 'koko' in sys.argv
+    kiin = tarve or koko or 'kiin' in sys.argv
+    var = VAR_I if koko else VAR_T if tarve else VAR_K if kiin else VAR
     js = [(v, k, tap, 260 + s, g) for tap in ('kasvu', 'tasainen') + (tuple(KAHVA) if kiin else ())
           for g in ((15.0,) if kiin else (15.0, 30.0)) for v, k in var for s in range(n)]
     with multiprocessing.get_context('fork').Pool(os.cpu_count() or 1) as pool: res = pool.map(aja, js, chunksize=1)
@@ -114,7 +120,7 @@ def main():
         z = list(zip(*res[i:i + n]))
         m = [sum(x) / len(x) for x in z]
         print('%-9s %3.0f %-10s %6.2f %6.2f %5.2f %6.2f %6.2f %5.2f | %5.1f %5.1f | %5.1f %5.1f | %d %5.2f %4.0f' % (
-            tap, g, v + ('%.1f/%d' % k if v == 'kiin' else '%d-%.2f' % k if v in ('obs', 'tosi') else 'x%.1f' % k if k else ''), min(z[0]), max(z[1]), m[2], max(z[3]), m[4], m[5],
+            tap, g, v + ('%.1f/%d' % k if v == 'kiin' else '%d-%.2f' % k if v in ('obs', 'tosi') else '%.1f/%.2f' % k if v == 'koko' else 'x%.1f' % k if k else ''), min(z[0]), max(z[1]), m[2], max(z[3]), m[4], m[5],
             m[6], m[7], m[8], m[9], sum(z[10]), m[11], m[12]))
 
 
