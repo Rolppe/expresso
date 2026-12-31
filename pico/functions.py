@@ -1185,8 +1185,11 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     # integraali ei kertynyt, pito ei alkanut eika ajo paattynyt (esiuutto_smoke 26.9.2026)
                     # Pyoristetty loppu (EU_ROUND_BAR) seuraa ramppia ~0,1 bar jaljessa: vaje ei ole pidon tarvetta, ja siita
                     # kertynyt integraali nosti pidon yli tavoitteen, joten nousun jo sulkema vaje ei kerry (EU_INT_RISE_S)
+                    # Uuton nousussa (vaihe 3) kaista ei rajaa, ja vajeen sulkee vain kaarta nopeampi nousu: kahvan tarve kasvoi
+                    # nousussa, integraali pysyi nollassa ja paine jai 1-2 bar kaaren alle (V-5134)
                     if dt <= EU_INT_DT_MAX and \
-                            (hold_t is not None or ((sp >= target or abs(e) < EU_INT_BAND_BAR) and not 0.0 < e < rate * EU_INT_RISE_S)) and \
+                            (hold_t is not None or ((sp >= target or phase == 3 or abs(e) < EU_INT_BAND_BAR) and
+                             not 0.0 < e < (rate - ramp_v if phase == 3 else rate) * EU_INT_RISE_S)) and \
                             (-1.0 < u < 1.0 or (u >= 1.0 and e < 0) or (u <= -1.0 and e > 0)):
                         integ = integ + e * dt * ki_x
                         # Hidas osa (ff + integraali) on pidon tarve eika voi olla negatiivinen: -1...1-delta-sigman kanssa

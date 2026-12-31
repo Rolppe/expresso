@@ -657,6 +657,22 @@ def brew25(a):
     return wait, p, base, max(err), min(err), math.sqrt(sum(e * e for e in err) / len(err)), max(v for t, v in pr if t > tc)
 
 
+def brew26(a):
+    """Tapauksen 26 uutto omassa prosessissa: kahvan tarve kasvaa uuton nousussa (V-5134: laitteen oma uutto 0,25 -> 0,83).
+    G annetaan, koska opittu G on laitteella 15-60. Palauttaa (suurin alitus, rms, suurin paine kayran alusta)."""
+    seed, g = a
+    STATES8['kasvu'] = (0.27, tau_for_need8(0.27, 0.25))
+    bd = brew_bd('kasvu', seed, True, [(us, tau_for_need8(0.27, n)) for us, n in ((600000, 0.47), (1200000, 0.6), (2500000, 0.83))])
+    bd.temperature_sensor, bd.eu_c1x = C1Exec(), 1
+    bd.eb_g, bd.eb_tau, bd.eb_x = g, 0.9, 0.0
+    txt, stamps = run_brew(bd, 14.0, bim=1, seed=seed)
+    tc = [t for t, x in stamps if x.startswith('EB_CURVE')][0]
+    base, rad = num(txt, 'EB_CURVE', 'base'), num(txt, 'EB_START', 'rad')
+    pr = [(t, v) for t, v in p100(bd.plant.probe) if t >= tc]
+    e = [v - F._eb_ramp(base, F.EB_RAMP_BAR_PER_S, 8.0, (t - tc) / 1e6, rad, F.EB_FOOT_S)[0] for t, v in pr if t <= tc + 3500000]
+    return min(e), math.sqrt(sum([x * x for x in e]) / len(e)), max([v for _, v in pr])
+
+
 def p100(probe):
     """Plant.probe (1 ms) -> 100 ms liukuva keskiarvo 10 ms valein: [(us, bar)]."""
     import bisect
@@ -1731,6 +1747,13 @@ def osa4(check):
     check('25 paine seuraa käyrää: ero ≤ +0,6 / ≥ −1,5 bar, rms ≤ 0,75 bar, suurin ≤ 8,6 bar', not bad,
           str(bad) if bad else 'ero %+.2f / %+.2f, rms %.2f, max %.2f' % (
               max(r[3] for _, r in r25), min(r[4] for _, r in r25), max(r[5] for _, r in r25), max(r[6] for _, r in r25)))
+
+    # 26 kahvan tarve kasvaa nousussa (V-5134): integraali kertyy nousussa ilman kaistaa
+    js = [(s, g) for g in (15.0, 30.0, 60.0) for s in range(6)]
+    with multiprocessing.get_context('fork').Pool(min(8, os.cpu_count() or 1)) as pool: r26 = list(zip(js, pool.map(brew26, js)))
+    worst = 'ero %+.2f, rms %.2f, max %.2f' % (min(r[0] for _, r in r26), max(r[1] for _, r in r26), max(r[2] for _, r in r26))
+    bad = [(j, r) for j, r in r26 if not (r[0] >= -1.5 and r[1] <= 0.75 and r[2] <= 8.8)]
+    check('26 tarve kasvaa nousussa: ero ≥ −1,5 bar, rms ≤ 0,75 bar, suurin ≤ 8,8 bar', not bad, worst + (' ' + str(bad) if bad else ''))
 
 
 OSAT = {'1': osa1, '2': osa2, '3': osa3, '4': osa4}
