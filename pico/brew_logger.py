@@ -19,7 +19,11 @@
 from array import array
 
 MAX_SESSION_MS = 65000      # hard cap on a session (pre + brew + soft release)
-MIN_SESSION_MS = 15000      # shorter = accidental tap: discarded, no BLE log, no app prompt
+MIN_SESSION_MS = 15000      # a shorter brew-switch run is not a shot: logged with kind 'short'
+MIN_ACTION_MS = 500         # shorter than this = nothing to draw: discarded
+# A log with a 'kind' is an action log: the app lists it under Action logs and asks no weight. A shot has none.
+KIND_SHORT = 'short'
+KIND_TEST = 'test'
 SAMPLE_INTERVAL_MS = 100    # 10 Hz
 MAX_EVENTS = 40
 # Rows a session can hold (MAX_SESSION_MS at 10 Hz plus the slot at t=0 and one spare). start() reserves
@@ -129,8 +133,9 @@ class BrewSessionLogger:
         self._w0 = None
         self._scale_at_end_g = 0.0
         self._scale_meta = None
+        self._kind = None
 
-    def start(self, now, weight_g=None, scale_meta=None):
+    def start(self, now, weight_g=None, scale_meta=None, kind=None):
         """New shot (brew switch on). Finished shots are in brew_store.BrewQueue."""
         self._id = (self._id + 1) & 0xFFFF or 1
         self._t0 = now
@@ -148,6 +153,7 @@ class BrewSessionLogger:
         self._w0 = weight_g     # session tare: W in the rows is weight minus this
         self._scale_at_end_g = 0.0
         self._scale_meta = scale_meta
+        self._kind = kind
         self._state = _ST_RECORDING
         print('BREW_LOG start id=%d v=3' % self._id)
         if SINK is not None:
@@ -239,6 +245,8 @@ class BrewSessionLogger:
         }
         if self._scale_meta is not None:
             out['scale_meta'] = self._scale_meta
+        if self._kind is not None:
+            out['kind'] = self._kind
         self.abandon()
         return out
 
@@ -258,11 +266,13 @@ class BrewSessionLogger:
         t_ms = self._rel_ms(now)
         if SINK is not None:
             SINK.shot_end(reason, len(self._samples))
-        if t_ms < MIN_SESSION_MS or not len(self._samples):
-            print('BREW_LOG discard id=%d t=%d < %d reason=%s' % (self._id, t_ms, MIN_SESSION_MS, reason))
+        if t_ms < MIN_ACTION_MS or not len(self._samples):
+            print('BREW_LOG discard id=%d t=%d < %d reason=%s' % (self._id, t_ms, MIN_ACTION_MS, reason))
             self._state = _ST_IDLE      # shot_end already went out above
             self.abandon()
             return False
+        if self._kind is None and t_ms < MIN_SESSION_MS:
+            self._kind = KIND_SHORT
         self._event('session_end', t_ms)
         self._scale_at_end_g = self.session_weight(weight_g)
         self._state = _ST_READY

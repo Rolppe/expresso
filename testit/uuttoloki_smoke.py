@@ -182,7 +182,8 @@ check('format v3, 10 Hz, duration = last row', p['v'] == 3 and p['sample_hz'] ==
 
 bd2 = brew_data()
 ready, out = record(bd2, 10)
-check('10 s session discarded (MIN_SESSION_MS 15 s), nothing pending', not ready and bd2.pending_brew_log is None,
+check('10 s session (under MIN_SESSION_MS 15 s) is an action log, kind short',
+      bd2.pending_brew_log is not None and bd2.pending_brew_log.get('kind') == 'short',
       out.strip().splitlines()[-1])
 bd3 = brew_data()
 ready, out = record(bd3, 70)
@@ -252,7 +253,7 @@ def cmd(bd, c):
         commands.handle_command(bd, c)
     return o.getvalue()
 
-def files(path): return sorted(x for x in os.listdir(path) if x.endswith('.log'))
+def files(path): return sorted(x for x in os.listdir(path) if x.endswith(('.log', '.act')))
 
 qp = tempfile.mkdtemp()
 bd = brew_data(qp)
@@ -293,13 +294,16 @@ check('ack during a shot: file stays until the shot is over', len(files(qp)) == 
 with contextlib.redirect_stdout(io.StringIO()):
     bd.brew_logger.end_session(utime.ticks_ms(), 250.0, 'short')
 settle_rest(bd)
-check('after the shot: acked file gone, next log offered', files(qp) == ['00002.log']
+check('after the shot: acked file gone, next log offered', files(qp) == ['00002.log', '00003.act']
       and bd.pending_brew_log['id'] == 2 and bd.brew_log_send_requested)
 cmd(bd, 'brew_log:ack:2'); settle_rest(bd)
+check('the short run during the ack is offered after the shots, as an action', files(qp) == ['00003.act']
+      and bd.pending_brew_log['id'] == 3 and bd.pending_brew_log['kind'] == 'short')
+cmd(bd, 'brew_log:ack:3'); settle_rest(bd)
 check('last ack empties the queue', files(qp) == [] and bd.pending_brew_log is None)
 bd = brew_data(qp)
 record(bd, 20)
-check('reboot with an empty queue: ids continue', bd.pending_brew_log['id'] == 3, 'id=%s' % bd.pending_brew_log['id'])
+check('reboot with an empty queue: ids continue', bd.pending_brew_log['id'] == 4, 'id=%s' % bd.pending_brew_log['id'])
 
 # Flash full: the log is served from RAM, and written after an ack has made room
 bd = brew_data()
@@ -534,13 +538,17 @@ try:
     check('PB log ~20-21 s of rows, phases BREW and SOFT_RELEASE', pl is not None and 190 <= pl['n_samples'] <= 212
           and 'phase_BREW' in [e[0] for e in pl['events']] and 'phase_SOFT_RELEASE' in [e[0] for e in pl['events']],
           'n=%s' % (pl and pl['n_samples']))
+    check('PB log has no kind, wire format unchanged', pl is not None and 'kind' not in pl
+          and 'kind' not in bh.brew_log_frame(pl, 0))
     check('PB log pressure reaches the 8 bar hold', pl is not None and max(r[2] for r in pl['samples']) >= 700)
 except Exception as e:
     check('PB shot runs', False, repr(e))
 bd = shot_brew_data()
 try:
     out = shot(bd, 'TS', 20)
-    check('TS test shot: no log', bd.pending_brew_log is None and not bd.brew_logger.is_active())
+    pl = bd.pending_brew_log
+    check('TS test shot: action log, kind test, also in the meta frame', pl is not None and pl.get('kind') == 'test'
+          and bh.brew_log_frame(pl, 0).get('kind') == 'test' and not bd.brew_logger.is_active())
 except Exception as e:
     check('TS shot runs', False, repr(e))
 bd = shot_brew_data()
@@ -557,7 +565,13 @@ except Exception as e:
 bd = shot_brew_data()
 try:
     out = shot(bd, 'PB', 8)
-    check('PB shot 8 s: discarded as too short', bd.pending_brew_log is None and 'BREW_LOG discard' in out)
+    pl = bd.pending_brew_log
+    check('PB shot 8 s: action log, kind short', pl is not None and pl.get('kind') == 'short')
+    bd = shot_brew_data()
+    out = shot(bd, 'PB', 0.2)
+    pl = bd.pending_brew_log
+    check('PB tap 0.2 s: discarded or short, never a shot', pl is None or pl.get('kind') == 'short',
+          str(pl and pl['duration_ms']))
 except Exception as e:
     check('short PB shot runs', False, repr(e))
 

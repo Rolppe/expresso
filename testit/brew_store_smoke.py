@@ -97,4 +97,36 @@ outs = ''.join(quiet(put, s, mklog(i))[1] for i in range(1, 6))
 check('upper limit: oldest dropped and printed', s.ids() == [3, 4, 5] and outs.count('dropped oldest') == 2
       and len([x for x in os.listdir(s.path) if x.endswith('.log')]) == 3)
 
+def mkact(i): return dict(mklog(i), kind='short')
+s, _ = quiet(BS.BrewStore, os.path.join(root, 'act'), 2)
+for log in [mklog(1), mklog(2)] + [mkact(i) for i in range(3, 9)]:
+    quiet(put, s, log)
+check('actions have their own limit and push out no shot', s.ids() == [1, 2, 5, 6, 7, 8], str(s.ids()))
+s, _ = quiet(BS.BrewStore, os.path.join(root, 'act'), 2)
+check('restart keeps shots and actions apart, id continues', s.ids() == [1, 2, 5, 6, 7, 8] and s.max_id() == 8
+      and s._actions == {5, 6, 7, 8})
+order = []
+while True:
+    log, _ = quiet(s.head)
+    if log is None: break
+    order.append((log['id'], log.get('kind'))); s.ack(log['id'])
+check('shots are sent first, then actions with their kind', order == [(1, None), (2, None)] + [(i, 'short') for i in (5, 6, 7, 8)]
+      and not [x for x in os.listdir(s.path) if x.endswith(('.log', '.act'))], str(order))
+
+for log in (mkact(9), mkact(10)):
+    quiet(put, s, log)
+def full_while_two(self, f, b):
+    if len(s._actions) > 1: raise OSError(28)
+    return real(self, f, b)
+BL._Rows.write_block = full_while_two
+_, out = quiet(put, s, mklog(11))
+BL._Rows.write_block = real
+check('flash full: the oldest action gives its room to the shot', s.ids() == [10, 11] and s._actions == {10}, out.strip())
+
+class T:
+    ticks_ms = staticmethod(lambda: 0)
+q = BS.BrewQueue(s, T)
+_, out = quiet(lambda: [q.put(x) for x in (mklog(12), mklog(13), mkact(14), mklog(15))])
+check('RAM full: an action is dropped before a shot', [w['id'] for w in q._waiting] == [12, 13, 15], out.strip())
+
 print('\nRESULT: %d failed' % len(fails)); sys.exit(1 if fails else 0)

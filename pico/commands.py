@@ -438,8 +438,8 @@ def handle_command(brew_data, command):
                 pass
 
     elif command.startswith('tshotlog:'):
-        # tshotlog:1 = test shots (tshot) keep a brew log like the brew switch does, for testing the log queue
-        # (V-4904). Default 0, RAM only: ordinary test shots must not open log forms on the phone.
+        # tshotlog:1 = test shots (tshot) are logged as shots, for testing the log queue (V-4904). Default 0,
+        # RAM only: ordinary test shots are action logs (kind 'test') and open no log form on the phone.
         brew_data.test_shot_log = command.split(':', 1)[1].strip() == '1'
         print('TSHOTLOG %d' % brew_data.test_shot_log)
 

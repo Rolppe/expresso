@@ -46,6 +46,8 @@ def brew_log_frame(log, step):
                 'events': log['events']}
         if log.get('scale_meta') is not None:
             meta['scale_meta'] = log['scale_meta']
+        if log.get('kind') is not None:
+            meta['kind'] = log['kind']      # action log (brew_logger.KIND_*); a shot has no kind
         return meta
     if step <= n_parts:
         a = (step - 1) * BREW_LOG_CHUNK_ROWS

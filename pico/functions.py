@@ -1618,12 +1618,14 @@ async def run_shot(brew_data, utime, asyncio, pump_ratio_calculator, keep_runnin
         th = getattr(brew_data, 'get_pre_infusion_trigger_threshold', lambda: None)()
         arm_drop(threshold=th, blanking_ms=1800)
         getattr(scale, 'seed_on_pump_start', lambda: None)()
-    # Uuttoloki (EXPRESSO-UUTTOLOKI): kytkimen uutto (PB); testiuutto (TS) vain, kun tshotlog:1. Naytteet ottaa BLE-tehtava
-    # (brew_logger.brew_log_service), joten uuttosilmukoiden ajoitus ei muutu.
-    log_shot = label == 'PB' or (label == 'TS' and getattr(brew_data, 'test_shot_log', False))
-    brew_log = getattr(brew_data, 'brew_logger', None) if log_shot else None
+    # Uuttoloki (EXPRESSO-UUTTOLOKI): kytkimen uutto (PB) on uutto, testiuutto (TS) tapahtuma (kind 'test'); tshotlog:1
+    # kirjaa testiuutonkin uuttona. Naytteet ottaa BLE-tehtava (brew_logger.brew_log_service), joten
+    # uuttosilmukoiden ajoitus ei muutu.
+    brew_log = getattr(brew_data, 'brew_logger', None)
     if brew_log is not None:
-        brew_log.start(start_time, brew_data.get_weight(), scale.scale_meta() if scale is not None else None)
+        as_shot = label == 'PB' or getattr(brew_data, 'test_shot_log', False)
+        brew_log.start(start_time, brew_data.get_weight(), scale.scale_meta() if scale is not None else None,
+                       None if as_shot else 'test')
     try:
         # ===== PRE-INFUSION ===== #
         # bim:1 (EXPRESSO-UUTTO-8BAR) = vaiheet 3-4 esiuuton jatkona samassa silmukassa: vain pim:1:n, paalla olevan
