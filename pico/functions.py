@@ -347,7 +347,8 @@ EB_BARS_PER_S = 1.5          # kaaren mittakaava (T65): 1 s on kuvassa yhta pitk
 EB_FOOT_S = 0.5              # apin kayran alkujalka (_BrewRamp maxFootS)
 EB_START_BAR = 0.2           # kayra alkaa, kun jakson paine on enintaan nain paljon sen alun alla (kayttaja 31.12.2026)
 EB_START_MS = 3000           # varalla: kayra alkaa mitatusta paineesta, jos ehto ei tayty (arvio, ei mitattu)
-EB_G0_MIN = 8.0              # 1. uuton G vahintaan: esiuuton katkaisun G (~5) on uutossa liian pieni, D liian suuri (T81, malli)
+EB_G_MIN = 8.0               # suoran G vahintaan, nousun alku ja oppi (V-5137): pienempi tekee D:sta liian suuren ja pito heiluu. Malli:
+                             # G 4,7 / 6 / 8 / 12 -> pidon sd 0,72 / 0,61 / 0,22 / 0,15 bar, oikea pienin G 8,5 (testit/opin_alaraja_sim.py)
 EB_G_HOLD_K = 0.7            # EU_KD_G_HOLD ja EB_PI_G0/G1 on viritetty ~4 barin katkaisun G:lla, nousun suoran G on ~1,4 x se (T81, malli)
 EB_G_MIN_N = 15              # G:n oppi vahintaan nain monesta suoran jaksosta
 EB_COAST_S0 = 0.2            # jalkinousun oletus: nousu 2,5 -> 8 on aina nopea (TS-rivit 7-21 bar/s), sama kuin EU_COAST_FAST_S0
@@ -994,7 +995,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     coast_c, cut_t, p_cut, rate_cut, peak, coast_open = eb_coast, None, None, None, None, False
                     ramp_base = ramp_t = hold_t = end_t = sp_t = None
                     ramp_done = ramp_above = False
-                    sp, integ, d, ramp_ff, g_cut, kd, kd_h = target, 0.0, 1.0, 0.0, eb_g if eb_g > 0.0 else max(g_cut, EB_G0_MIN), EU_KD, EU_KD
+                    sp, integ, d, ramp_ff, g_cut, kd, kd_h = target, 0.0, 1.0, 0.0, max(eb_g if eb_g > 0.0 else g_cut, EB_G_MIN), EU_KD, EU_KD
                     g_n, g_t0, g_t1, g_d, g_p, g_p0, g_p1 = 0, t, t, 0.0, 0.0, 0.0, 0.0
                     ia.reset_stage()
                     windows = win_low = learned = 0; clock.heikot_reset()
@@ -1508,7 +1509,7 @@ def _eb_ramp_g(k, n, d_sum, p_sum, dp, us):
     rate = dp * 1e6 / max(1, us) if n >= EB_G_MIN_N else 0.0
     if rate < EU_RATE_MIN: return 0.0, 0.0
     tau = min(EB_TAU_MAX, (k * d_sum - p_sum) / n / rate)
-    return (k / tau, tau) if tau * EB_G_MAX >= k else (0.0, 0.0)
+    return (k / tau, tau) if tau * EB_G_MIN <= k <= tau * EB_G_MAX else (0.0, 0.0)
 
 
 def _eb_foot(rise, r):

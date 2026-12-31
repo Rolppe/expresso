@@ -1330,6 +1330,19 @@ def osa2(check):
     # Suora 4 bar/s, 20 jaksoa, p ka. 5,5 bar, iskuosuus 0,16: tarve 0,72 (lopun oppi), 0,25 (pidon alku) ja 0,13 (kelpaa)
     gs = [F._eb_ramp_g(9.0 / u, 20, 3.2, 110.0, 1.6, 400000)[0] for u in (0.72, 0.25, 0.13)]
     check('20 _eb_ramp_g hylkää mahdottoman G:n', gs[0] == gs[1] == 0.0 and 17.0 < gs[2] < F.EB_G_MAX, '%s' % gs)
+    # V-5137 (laite, painekahva 31.12.2026): kahva täyttyi nousussa, G 4,71 / tau 5,33 opittiin ja pito heilui
+    low = F._eb_ramp_g(9.0 / 0.36, 20, 18.0, 110.0, 1.6, 400000)
+    check('20 _eb_ramp_g hylkää liian pienen G:n', low == (0.0, 0.0), '%s' % (low,))
+    STATES8['kahva'] = (0.27, tau_for_need8(0.27, 0.36))
+    top = []
+    for s in range(300, 304):
+        bdk = brew_bd('kahva', s, True)
+        bdk.temperature_sensor, bdk.eu_c1x = C1Exec(), 1
+        bdk.eb_g, bdk.eb_tau = 4.71, 5.33
+        txtk, _ = run_brew(bdk, 14.0, bim=1, seed=s)
+        top.append((num(txtk, 'EB_END', 'max'), num(txtk, 'EB_END', 'hold_sd'), bdk.eb_g))
+    check('20 tallennettu liian pieni G ei heiluta pitoa (max < 9,5, sd < 0,35) ja oppi korjaa sen',
+          all(m < 9.5 and sd < 0.35 and g >= F.EB_G_MIN for m, sd, g in top), '%s' % top)
 
     # Kulman sade lokissa: brt = asetus, rad = kaytetty sade, arc = kaaren korkeus (lyhyt nousu rajaa: _eb_arc)
     rad, arc = F._eb_arc(bd1.get_brew_round_time(), ex('target') - 2.5, F.EB_RAMP_BAR_PER_S)
