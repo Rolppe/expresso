@@ -465,7 +465,8 @@ async def irq_sync():
     await _aio.sleep(0); await _aio.sleep(0)
 with contextlib.redirect_stdout(io.StringIO()):
     RUN(irq_sync())
-check('sync over BLE sends the two settings packets', len(ble.sent) == 2 and b'pre_infusion_time' in ble.sent[1]
+check('sync over BLE sends the three settings packets', len(ble.sent) == 3 and b'pre_infusion_time' in ble.sent[1]
+      and b'heat_off' in ble.sent[2]
       and not bd.settings_requested)
 
 # connect with a pending log requests it

@@ -450,6 +450,26 @@ sensor.t = 135.0
 th.run()
 check('L6 STEAM-tilassa thermal stability säilyy', th.thermal_stability == saved_ts and bd.thermal_stability == saved_ts, th.thermal_stability)
 
+# H: lämmitys pois -kytkin (T51): rele pois joka tilassa, vaiheet nollaan, ei oppimista, paluu jatkaa lämmitystä
+p0 = th.ts_p0
+for m, t in (('IDLE', 20.0), ('IDLE', 97.9), ('BREW', 90.0), ('STEAM', 100.0)):
+    bd.mode, sensor.t, bd.heat_off, bd.bh_arm = m, t, True, 1
+    th.RELAY_HEATER.v = 1
+    on = 0
+    for _ in range(4000):
+        clock[0] += 5
+        th.run()
+        on += th.RELAY_HEATER.v
+    check('H1 lämmitys pois: %s %.1f C rele pois' % (m, t), on == 0 and bd.bh_arm == 0 and th.bh_phase is None, on)
+check('H2 lämmitys pois: ei oppimista', th.ts_p0 == p0, th.ts_p0)
+bd.mode, sensor.t, bd.heat_off = 'IDLE', 20.0, False
+on = 0
+for _ in range(4000):
+    clock[0] += 5
+    th.run()
+    on += th.RELAY_HEATER.v
+check('H3 lämmitys takaisin: rele lämmittää', on > 0, on)
+
 # Siivoa testin luoma pysyvyystiedosto
 for f in ('thermal_stability.json', 'thermal_stability.json.tmp'):
     if os.path.exists(f):

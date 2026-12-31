@@ -427,6 +427,28 @@ def main():
           and ' dead=1 ' in out[0] and ' retries=%d ' % G.HEATER_NORISE_RETRY_MAX in out[0]
           and ' target=%s ' % bd.get_target_temperature() in out[0], out)
 
+    # ---- Lammitys pois -kytkin (T51): vahti kieltaa releen joka reitilla, eika kylma kattila lukitse norisea ----
+    clock = Clock()
+    bd = make_bd(clock)
+    guard = bd.relay_guard
+    heater = bd.get_relays()[2]
+    def warm(ms):
+        for _ in range(ms // 100):
+            clock.ms += 100
+            bd.boiler_temperature, bd.boiler_temperature_ms = 20.0, clock.ms
+            heater.value(1)
+            guard.poll()
+    warm(1000)
+    check('T51a lammitys paalla: rele kytkeytyy', heater.pin.value() == 1, guard.block)
+    bd.set_heat_off(True)
+    guard.poll()
+    check('T51b kytkin pois: vahti sammuttaa releen heti', heater.pin.value() == 0 and guard.block.get('heater') == 'heatoff', guard.block)
+    warm(G.HEATER_NORISE_ON_MS * 2)
+    check('T51c kytkin pois: rele pysyy pois, ei norise-lukkoa', heater.pin.value() == 0 and not guard.heat_dead, guard.block)
+    bd.set_heat_off(False)
+    warm(1000)
+    check('T51d kytkin paalle: rele kytkeytyy taas', heater.pin.value() == 1 and not guard.block, guard.block)
+
     print('RESULT: %d failed' % len(fails))
     return 1 if fails else 0
 

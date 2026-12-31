@@ -51,6 +51,7 @@ def main():
 
     # 1. fast_heatup
     class HeatBD:
+        heat_off = False
         def __init__(self):
             self.pump, self.sol, self.heater = D.Pin(None), D.Pin(None), D.Pin(None)
             self.n = 0

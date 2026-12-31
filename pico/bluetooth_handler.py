@@ -136,7 +136,7 @@ def scale_payload(brew_data):
 
 
 def settings_payloads(brew_data):
-    """The two settings packets (BLE and the Wi-Fi link send the same ones)."""
+    """The settings packets (BLE and the Wi-Fi link send the same ones)."""
     brew_temperature = brew_data.get_brew_temperature()
     get_steam = getattr(brew_data, 'get_steam_temperature', None)
     steam_temperature = get_steam() if callable(get_steam) else getattr(brew_data, 'steam_temperature', 135.0)
@@ -166,6 +166,8 @@ def settings_payloads(brew_data):
         'pressure_soft_release_time': brew_data.get_pressure_soft_release_time(),
         'pre_infusion_trigger_threshold': getattr(brew_data, 'get_pre_infusion_trigger_threshold', lambda: 0.25)(),
         'peq_mode': getattr(brew_data, 'get_idle_pressure_equalize_mode', lambda: False)()
+    }, {
+        'heat_off': getattr(brew_data, 'heat_off', False)
     })
 
 
@@ -236,7 +238,7 @@ class BLEHandler:
             self._ble.gatts_notify(conn_handle, self._handle_tx, json_data)
 
     async def send_settings(self):
-        """Asetukset kahtena pienenä pakettina (yhteyden muodostuessa, muutoksessa ja 2 s välein)"""
+        """Asetukset pieninä paketteina (yhteyden muodostuessa, muutoksessa ja 2 s välein)"""
         if not self._connections:
             return
         for packet in settings_payloads(self.brew_data):

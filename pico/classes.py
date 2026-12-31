@@ -162,6 +162,8 @@ class BrewData:
         self.idle_pressure_equalize_pulse_ms = int(FEATURES.get('idle_pressure_equalize_pulse_ms', 100))
         self.idle_pressure_equalize_max_over_temp = FEATURES.get('idle_pressure_equalize_max_over_temp_c', 0.1)
         self.last_pressure_equalize_ms = None
+        # Heating off for tests without the heater (T51): relayguard refuses the relay on every path; saved in settings
+        self.heat_off = False
         # Standby (VALMIUSTILA):
         # 1. Käynnistämisen jälkeen lepotilaan meno (1 h - 4 h, oletus 120 min).
         #    Tämä ei triggeröidy veden laskemisesta keittimen läpi, vaan vaatii oikean uuton tai höyrytyksen.
@@ -459,6 +461,10 @@ class BrewData:
     def set_idle_pressure_equalize_mode(self, enabled):
         self.idle_pressure_equalize_flag = bool(enabled)
         self.setting_changed = True
+
+    def set_heat_off(self, off):
+        self.heat_off = bool(off)
+        self.setting_changed = True
         
     def set_pressure_soft_release_time(self, seconds):
         self.pressure_soft_release_time = seconds
@@ -679,6 +685,9 @@ class BrewData:
 
     def get_idle_pressure_equalize_mode(self):
         return getattr(self, 'idle_pressure_equalize_flag', False)
+
+    def get_heat_off(self):
+        return self.heat_off
     
     
     # ===== GETTERS - TARGETS ====== #
@@ -2160,6 +2169,17 @@ class Thermostat:
             self.steam_p_min = None
             self.steam_drop_count = 0
             self.steam_rise_count = 0
+        if getattr(self.brew_data, 'heat_off', False):
+            # Heating off: every control phase starts over when it comes back, and nothing is learned meanwhile
+            self.heat_on = False
+            self.RELAY_HEATER.value(0)
+            self.brew_data.bh_arm = 0
+            self.bh_phase = None
+            self.pi_start = None
+            self.step_start = None
+            self.ts_candidate_start = None
+            self.state = 'NOT READY'
+            return
         self._t10(now, mode, boiler_temperature, target_temperature)
         idle_mode = (mode == 'IDLE' or mode in getattr(self.brew_data, 'IDLE_MODES', ()))
         # A new arm also restarts a pending pay or settle: run_shot kept the sums, so pay the rest and learn the total

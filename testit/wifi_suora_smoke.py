@@ -210,8 +210,8 @@ SOCK.take()
 send('sub', 50)
 got = SOCK.take(APP)
 kinds = [('ack' if d.get('type') == 'ack' else 'live' if 'boiler_temperature' in d else 'scale' if 'weight_g' in d
-          else 'setB' if 'brew_pressure' in d else 'setA' if 'fast_heatup_mode' in d else '?') for d in got]
-check('sub -> ack, live (weight inside), settings A+B at once', kinds == ['ack', 'live', 'setA', 'setB'], kinds)
+          else 'setB' if 'brew_pressure' in d else 'setA' if 'fast_heatup_mode' in d else 'setC' if 'heat_off' in d else '?') for d in got]
+check('sub -> ack, live (weight inside), settings A+B+C at once', kinds == ['ack', 'live', 'setA', 'setB', 'setC'], kinds)
 live = [d for d in got if 'boiler_temperature' in d][0]
 want = BH.live_payload(bd)
 want.update(BH.scale_payload(bd))

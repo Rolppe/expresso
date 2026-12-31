@@ -4125,13 +4125,19 @@ async def fast_heatup(utime, asyncio, brew_data):
         # Heat the boiler
         RELAY_HEATER.value(1)
         while brew_data.get_boiler_temperature() < 85:
+            if brew_data.heat_off:
+                return
             await asyncio.sleep(1)
         while brew_data.get_boiler_temperature() < 110:
+            if brew_data.heat_off:
+                return
             RELAY_HEATER.value(1)
             await asyncio.sleep(1)
             RELAY_HEATER.value(0)
             await asyncio.sleep(1.5)
         while brew_data.get_boiler_temperature() < 115:
+            if brew_data.heat_off:
+                return
             RELAY_HEATER.value(1)
             await asyncio.sleep(1)
             RELAY_HEATER.value(0)
@@ -4219,6 +4225,7 @@ def save_settings(brew_data, json_module):
         'pre_infusion_trigger_mode' : getattr(brew_data, 'get_pre_infusion_trigger_mode', lambda: False)(),
         'pre_infusion_trigger_threshold': getattr(brew_data, 'get_pre_infusion_trigger_threshold', lambda: 0.25)(),
         'idle_pressure_equalize_mode': getattr(brew_data, 'get_idle_pressure_equalize_mode', lambda: False)(),
+        'heat_off'                  : getattr(brew_data, 'heat_off', False),
         'pressure_soft_release_mode': pressure_soft_release_mode,
         'fast_heatup_mode'          : fast_heatup_mode,
         'brew_pressure'             : brew_pressure,
@@ -4420,6 +4427,8 @@ def load_settings(json_module, brew_data):
             brew_data.set_idle_pressure_equalize_mode(data.get('idle_pressure_equalize_mode'))
         except Exception as e:
             print('settings.txt idle_pressure_equalize_mode: %s' % e)
+    if data.get('heat_off') is not None:
+        brew_data.set_heat_off(data.get('heat_off'))
     if data.get('eu_ff_pre') is not None:
         brew_data.learned_ff_pre = data.get('eu_ff_pre')
     if data.get('eu_g_pre') is not None:

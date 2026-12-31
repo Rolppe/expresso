@@ -125,6 +125,10 @@ def test_commands():
     commands.handle_command(bd, 'peq:off')
     check('C8 peq:off disables', bd.get_idle_pressure_equalize_mode() is False)
 
+    check('C9 heating is on by default', bd.get_heat_off() is False)
+    check('C10 heat:off switches heating off and is saved', commands.handle_command(bd, 'heat:off') is True and bd.get_heat_off() is True)
+    check('C11 heat:on switches heating back on', commands.handle_command(bd, 'heat:on') is True and bd.get_heat_off() is False)
+
 def test_settings_persistence():
     bd = make_bd()
     bd.set_pre_infusion_trigger_mode(True)
@@ -132,6 +136,7 @@ def test_settings_persistence():
     bd.set_idle_pressure_equalize_mode(True)
 
     # Save to dummy file
+    bd.set_heat_off(True)
     functions.save_settings(bd, json)
     with open('settings.txt') as f:
         data = json.load(f)
@@ -145,6 +150,7 @@ def test_settings_persistence():
     check('S3 loaded mode is True', bd2.get_pre_infusion_trigger_mode() is True)
     check('S4 loaded threshold is 0.20', abs(bd2.get_pre_infusion_trigger_threshold() - 0.20) < 1e-4)
     check('S4b loaded peq is True', bd2.get_idle_pressure_equalize_mode() is True)
+    check('S4c heat_off survives a restart', data.get('heat_off') is True and bd2.get_heat_off() is True)
 
     # Cleanup settings.txt
     try: os.remove('settings.txt')
@@ -155,7 +161,8 @@ def test_ble_payloads():
     bd.set_pre_infusion_trigger_mode(True)
     bd.set_pre_infusion_trigger_threshold(0.30)
     bd.set_idle_pressure_equalize_mode(True)
-    p1, p2 = bluetooth_handler.settings_payloads(bd)
+    bd.set_heat_off(True)
+    p1, p2, p3 = bluetooth_handler.settings_payloads(bd)
 
     s1 = json.dumps(p1)
     s2 = json.dumps(p2)
@@ -164,6 +171,7 @@ def test_ble_payloads():
     check('B3 p1 has pre_infusion_trigger_mode', 'pre_infusion_trigger_mode' in p1 and p1['pre_infusion_trigger_mode'] is True)
     check('B4 p2 has pre_infusion_trigger_threshold', 'pre_infusion_trigger_threshold' in p2 and p2['pre_infusion_trigger_threshold'] == 0.30)
     check('B5 p2 has peq_mode', 'peq_mode' in p2 and p2['peq_mode'] is True)
+    check('B6 p3 has heat_off', p3 == {'heat_off': True})
 
 def test_detector_threshold():
     det = FirstDropDetector(threshold=0.25)

@@ -39,6 +39,11 @@ sys.modules['time'] = time_mod
 import functions
 
 class MockBrewData:
+    heat_off = False
+
+    def set_heat_off(self, off):
+        self.heat_off = bool(off)
+
     def __init__(self):
         self.brew_temperature = 93.0
         self.steam_temperature = 135.0

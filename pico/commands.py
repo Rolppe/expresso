@@ -726,6 +726,11 @@ def handle_command(brew_data, command):
         guard = brew_data.relay_guard
         print(guard.heat_status(guard.utime.ticks_ms()))
 
+    elif command in ('heat:on', 'heat:off'):
+        brew_data.set_heat_off(command == 'heat:off')
+        updated = True
+        print('HEAT_OFF %d' % (1 if brew_data.get_heat_off() else 0))
+
     elif command.startswith('peq:'):
         arg = command[len('peq:'):].strip().lower()
         if arg in ('0', 'off', 'false'):

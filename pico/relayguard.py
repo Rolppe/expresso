@@ -115,6 +115,8 @@ class RelayGuard:
     def _heater_reason(self, now):
         if self.bd.dev_safe:
             return 'devsafe'
+        if getattr(self.bd, 'heat_off', False):
+            return 'heatoff'
         if self.heat_dead:
             return 'norise'
         t = self.bd.boiler_temperature
@@ -243,6 +245,11 @@ class RelayGuard:
         return out
 
     def _norise(self, now, dt, pump_on):
+        if getattr(self.bd, 'heat_off', False):
+            # Heating switched off by the user: no window runs, and a latch keeps its state and its retries
+            self.heat_on_ms = 0
+            self.heat_min_c = None
+            return
         heater = self.relays.get('heater')
         t = self.bd.boiler_temperature
         try:

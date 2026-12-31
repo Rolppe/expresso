@@ -270,7 +270,7 @@ async def local_program(brew_data):
     # ============================================================================
     
     # If fast heatup mode is on, start fast heatup program
-    if brew_data.get_fast_heatup_mode() and brew_data.get_boiler_temperature() < 50:
+    if brew_data.get_fast_heatup_mode() and not brew_data.heat_off and brew_data.get_boiler_temperature() < 50:
         brew_data.set_mode('fast_heatup')
         await fast_heatup(utime, asyncio, brew_data)
         

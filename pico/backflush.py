@@ -119,7 +119,8 @@ async def run_backflush(brew_data, thermostat):
     async def run_phase(phase):
         print(f"Phase {phase}")
             
-        while thermostat.get_state() != 'READY' and thermostat.get_state() != 'TEMPERATURE HIGH' :
+        # With heating switched off the boiler never gets ready: flush at the temperature there is
+        while not brew_data.heat_off and thermostat.get_state() != 'READY' and thermostat.get_state() != 'TEMPERATURE HIGH' :
             await temp_pres_handler()
             
             await asyncio.sleep_ms(10)
