@@ -13,7 +13,8 @@ Usage:
   pico_dev.py safe                      relays off + read-back, then machine.reset()
   pico_dev.py cmd <command> [seconds]   send "CMD <command>" to the running firmware (no interrupt)
                                         and print serial output for <seconds> (default 3)
-  pico_dev.py shot <seconds> [out.log]  CMD tshot:<seconds>, capture PI/TS lines until TS_END
+  pico_dev.py shot <seconds> [out.log]  CMD pvent (TILAUS-H purku, keskeyttaa jos ei ok), sitten tshot:<seconds>,
+                                        capture PI/TS lines until TS_END
                                         (shot/hold: out.log ei saa olla olemassa, LOG_EXISTS)
   pico_dev.py hold <s> [out.log]        CMD pvent (TILAUS-H purku, keskeyttaa jos ei ok), sitten tshot:40 ja
                                         tshot:stop <s> s EU_HOLDin jalkeen: pelkka esiuutto, ei uuttoa
@@ -513,24 +514,10 @@ def bootcap(seconds, out_path=None):
     return capture(float(seconds), out_path, link=link)
 
 
-def shot(seconds, out_path=None):
-    # One connection for the command and the capture: reopening the bridge in between lost the
-    # first 24 s of test shot 1 (17.9.2026)
-    link = Link()
-    link.start('tshot:%s' % seconds, 'shot %s' % seconds)
-    capture(float(seconds) + 60, out_path, stop_marker=b'TS_END', link=link)
-
-
-def hold(hold_s, out_path=None):
-    # Pelkka esiuutto (kayttaja 26.9.2026: laiteajot vain 2,5 barin pidolla, kunnes esiuutto on hyvaksytty).
-    # pit on rajattu 6 s:iin, joten tshot:<n> ei yksin estaisi uuttoa nopealla taytolla: tshot:stop lahtee
-    # <hold_s> s EU_HOLDin jalkeen ja heti, jos uuton TS-rivi silti tulee. Sama yhteys kuin shot().
-    # TILAUS-H ensin (kayttaja 26.9.2026: pakkautunut paine ei ole todellinen tilanne, painetta taytyy keratä):
-    # pvent purkaa paineen kayttajan syklilla, ja pumppu kaynnistyy vain, jos purku paattyi ok. 26.9. o-z ajettiin ilman.
-    link = Link()
-    link.s.settimeout(0.1)
-    out = open(out_path, 'ab') if out_path else None
-    link.start('pvent', 'hold %s' % hold_s)
+def vent(link, run, out=None):
+    """TILAUS-H: pvent purkaa paineen kayttajan syklilla (solenoidi 0,5 s paalle, 0,2 s pois) ennen pumppua. True = purku
+    paattyi ok; muuten kutsuja ei kaynnista pumppua. Yhteinen shotille ja holdille (kayttaja 26.9. ja 31.12.2026)."""
+    link.start('pvent', run)
     end, buf = time.time() + 150, b''       # 200 sykliä x 0,7 s = karkausraja
     # Rivin loppuun asti: PVENT_END ja reason= voivat tulla eri lohkoissa (c1x-20261020-hold1: 'bar=-1.33 r' -> HOLD_ABORT)
     vent_done = lambda b: b'PVENT_END' in b and b'\n' in b[b.find(b'PVENT_END'):]
@@ -547,9 +534,37 @@ def hold(hold_s, out_path=None):
             time.sleep(0.02)
     line = buf[buf.find(b'PVENT_END'):].split(b'\n', 1)[0] if b'PVENT_END' in buf else b''
     if b'reason=ok' not in line:
-        print('\nHOLD_ABORT purku ei onnistunut: %s' % (line.decode('utf-8', 'replace') or 'ei PVENT_END-rivia'))
-        return 1
+        print('\n%s_ABORT purku ei onnistunut: %s' % (run.split()[0].upper(), line.decode('utf-8', 'replace') or 'ei PVENT_END-rivia'))
+        return False
     time.sleep(0.5)                          # IDLE ennen tshotia (pressure_vent_run palauttaa tilan)
+    return True
+
+
+def shot(seconds, out_path=None):
+    # One connection for the vent, the command and the capture: reopening the bridge in between lost the
+    # first 24 s of test shot 1 (17.9.2026)
+    link = Link()
+    out = open(out_path, 'ab') if out_path else None
+    ok = vent(link, 'shot %s' % seconds, out)
+    if out: out.close()
+    if not ok:
+        return 1
+    link.send(('CMD tshot:%s\r\n' % seconds).encode())
+    capture(float(seconds) + 60, out_path, stop_marker=b'TS_END', link=link)
+    return 0
+
+
+def hold(hold_s, out_path=None):
+    # Pelkka esiuutto (kayttaja 26.9.2026: laiteajot vain 2,5 barin pidolla, kunnes esiuutto on hyvaksytty).
+    # pit on rajattu 6 s:iin, joten tshot:<n> ei yksin estaisi uuttoa nopealla taytolla: tshot:stop lahtee
+    # <hold_s> s EU_HOLDin jalkeen ja heti, jos uuton TS-rivi silti tulee. Sama yhteys kuin shot().
+    # TILAUS-H ensin (kayttaja 26.9.2026: pakkautunut paine ei ole todellinen tilanne, painetta taytyy keratä):
+    # pvent purkaa paineen kayttajan syklilla, ja pumppu kaynnistyy vain, jos purku paattyi ok. 26.9. o-z ajettiin ilman.
+    link = Link()
+    link.s.settimeout(0.1)
+    out = open(out_path, 'ab') if out_path else None
+    if not vent(link, 'hold %s' % hold_s, out):
+        return 1
     link.send(b'CMD tshot:40\r\n')
     end, stop_at, sent, buf = time.time() + 100, None, False, b''
     while time.time() < end:
@@ -1099,7 +1114,7 @@ def main(op):
     elif op == 'cmd':
         cmd(sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 3.0)
     elif op == 'shot':
-        shot(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None)
+        sys.exit(shot(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None))
     elif op == 'hold':
         sys.exit(hold(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else None))
     elif op == 'pcap':
