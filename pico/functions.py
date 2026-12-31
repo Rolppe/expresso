@@ -344,6 +344,12 @@ async def _c1x_start(brew_data, utime, asyncio, relay, sensor):
 # toistaa laitteen TS-pidon keskipaineen (rms 0,19 bar, 7 ajoa) ja ~1 barin pudotukset (min 6,1-6,6).
 EB_LEAK_N = 0.8              # vuodon eksponentti: ensiarvion kerroin (uuttopaine / esiuuttopaine)^tama, kunnes eb_x opittu
 EB_BARS_PER_S = 1.5          # kaaren mittakaava (T65): 1 s on kuvassa yhta pitka kuin 1,5 bar, sama kuin apin pressure_profile.dart
+EB_FOOT_S = 0.5              # apin kayran alkujalka (_BrewRamp maxFootS)
+EB_START_BAR = 0.2           # kayra alkaa, kun jakson paine on enintaan nain paljon sen alun alla (kayttaja 31.12.2026)
+EB_START_MS = 3000           # varalla: kayra alkaa mitatusta paineesta, jos ehto ei tayty (arvio, ei mitattu)
+EB_G0_MIN = 8.0              # 1. uuton G vahintaan: esiuuton katkaisun G (~5) on uutossa liian pieni, D liian suuri (T81, malli)
+EB_G_HOLD_K = 0.7            # EU_KD_G_HOLD ja EB_PI_G0/G1 on viritetty ~4 barin katkaisun G:lla, nousun suoran G on ~1,4 x se (T81, malli)
+EB_G_MIN_N = 15              # G:n oppi vahintaan nain monesta suoran jaksosta
 EB_COAST_S0 = 0.2            # jalkinousun oletus: nousu 2,5 -> 8 on aina nopea (TS-rivit 7-21 bar/s), sama kuin EU_COAST_FAST_S0
 EB_RAMP_BAR_PER_S = 4.0      # loppunoston ramppi kuten vaiheessa 2, mutta 4 bar/s: vuoto 8 barissa on nopea (p/vuoto 0,2-1,8 s),
                              # joten nousu jaksaa rampin. Malli (4 kuristintilaa, 6 siementa, kohina): katkaisusta pitoon
@@ -974,7 +980,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     kp_n, ki_n, kp_t, ki_t = EB_KP, EB_KI_X, max(EB_KP, EU_KP_TAIL), max(EB_KI_X, EU_KI_TAIL_X)
                     if c1x: kp_t = EB_C1X_KP_TAIL
                     target = brew_data.get_brew_pressure()
-                    eb_radius, eb_drop = _eb_arc(brew_data.get_brew_round_time(), target - tgt_pre, ramp_r)
+                    eb_radius, eb_drop = _eb_arc(brew_data.get_brew_round_time(), target - tgt_pre - _eb_foot(target - tgt_pre, ramp_r), ramp_r)
                     # Uuton tarpeen ensiarvio taman ajon esiuuton tarpeesta (sama kuristin samassa ajossa): tarve ~ p^0,8
                     # (testit/uutto8_sovitus.py, EB_LEAK_N). Edellisen uuton suhde uuton ja esiuuton tarpeen valilla (eb_x)
                     # korvaa sen, kun se on opittu.
@@ -986,7 +992,8 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     coast_c, cut_t, p_cut, rate_cut, peak, coast_open = eb_coast, None, None, None, None, False
                     ramp_base = ramp_t = hold_t = end_t = sp_t = None
                     ramp_done = ramp_above = False
-                    sp, integ, d, ramp_ff, g_cut, kd, kd_h = target, 0.0, 1.0, 0.0, 0.0, EU_KD, EU_KD
+                    sp, integ, d, ramp_ff, g_cut, kd, kd_h = target, 0.0, 1.0, 0.0, eb_g if eb_g > 0.0 else max(g_cut, EB_G0_MIN), EU_KD, EU_KD
+                    g_n, g_t0, g_t1, g_d, g_p, g_p0, g_p1 = 0, t, t, 0.0, 0.0, 0.0, 0.0
                     ia.reset_stage()
                     windows = win_low = learned = 0; clock.heikot_reset()
                     p_max, rise_max, h_s, h_ss, h_n, duty_avg = 0.0, 0.0, 0.0, 0.0, 0, ff
@@ -1053,24 +1060,19 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                     out.append('EU_CUT t_ms=%d p=%.2f rate=%.2f coast_s=%.3f pred=%.2f g=%.2f ff=%.2f ffr=%.2f ffc=%.2f tau=%.2f' % (
                         utime.ticks_diff(t, t0) // 1000, p5, rate, coast_c, p5 + rate * coast_c, g, ff, ff_rate,
                         ff_carry, tau_prev))
-                # Vaihe 3: katkaisu kuten vaiheessa 1 (ennuste p5 + nousunopeus x jalkinousu). ff on jo valittu siirtymassa;
-                # G = rate + p5/tau taman ajon noususta, tau siita, etta pidon tarve ff = tavoite / (G tau): tau = (tavoite/ff
-                # - p5) / rate (sama kuin EU_END tau_obs). Hitaasta noususta G:ta ei saa: edellisen uuton eb_g.
-                if phase == 3 and cut_t is None and len(hist) == 2 * EU_AVG_N and \
-                        _eu_after_rise(p5, rate, coast_c, dly) >= target - eb_drop:
-                    cut_t, p_cut, rate_cut, peak, coast_open = t, p5, rate, p5, True
-                    ramp_base, ramp_t, integ, ia.acc = p5, t, 0.0, 0.0
-                    tau_c, g = eb_tau, eb_g
-                    if rate >= EU_RATE_MIN and target / ff > p5:
-                        tau_c = min(EB_TAU_MAX, max(EB_TAU_MIN, (target / ff - p5) / rate))
-                        g = rate + p5 / tau_c
+                # Vaihe 3 seuraa apin kayraa (T81, V-3601). Kayran aika alkaa jaksosta, jonka paine p osuu kayran alkuun (esiuuton
+                # tavoite) tai enintaan EB_START_BAR sen alle; siihen asti taysi teho tyontaa sailion ilman pois. G edellisesta
+                # uutosta (eb_g), ensimmaisessa uutossa esiuuton katkaisusta
+                if phase == 3 and cut_t is None and (p >= tgt_pre - EB_START_BAR or
+                                                     utime.ticks_diff(t, tb0) >= EB_START_MS * 1000):
+                    cut_t = ramp_t = t
+                    p_cut = ramp_base = tgt_pre if p >= tgt_pre - EB_START_BAR else p5
+                    integ, ia.acc, g = 0.0, 0.0, g_cut
                     ramp_ff = min(EU_RAMP_FF_MAX, ramp_r / g) if g > 0.0 else 0.0
-                    g_cut = g
                     if g > 0.0: kd, kd_h = min(EU_KD, EU_KD_G / g), min(EU_KD, EU_KD_G_HOLD / g)
-                    pi = 1.0 - 0.5 * min(1.0, max(0.0, (g - EB_PI_G0) / (EB_PI_G1 - EB_PI_G0)))
-                    kp_n, ki_n = EB_KP * pi, EB_KI_X * pi
-                    out.append('EB_CUT t_ms=%d p=%.2f rate=%.2f coast_s=%.3f pred=%.2f g=%.2f ff=%.2f tau=%.2f' % (
-                        utime.ticks_diff(t, t0) // 1000, p5, rate, coast_c, p5 + rate * coast_c, g, ff, tau_c))
+                    kp_n, ki_n = _eb_pi(g)
+                    out.append('EB_CURVE t_ms=%d p=%.2f base=%.2f wait_ms=%d g=%.2f ff=%.2f' % (
+                        utime.ticks_diff(t, t0) // 1000, p, ramp_base, utime.ticks_diff(t, tb0) // 1000, g, ff))
                 ds = phase == 2 or phase == 4 or (phase == 3 and cut_t is not None)
                 if ds:
                     if hold_t is None:
@@ -1079,14 +1081,14 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                         # (uuttoasento, purku 0,08 s) nostaa p5:n hetkeksi tavoitteeseen, ja pito alkoi transientista
                         # Mitatusta p5:sta, ei ennusteesta (_eu_after_rise): ennuste paatti rampin kesken kaaren (_eb_ramp,
                         # V-3601 30.12.2026). Matkalla olevat iskut hoitaa rampin hidastuva loppu
-                        if phase == 3 and coast_open and p5 < target and \
-                                p5 > _eb_ramp(ramp_base, ramp_r, target, utime.ticks_diff(t, ramp_t) / 1e6, eb_radius)[0]:
-                            # Uuton jalkinousu karkaa rampin edelle, ja saato notkautti paineen takaisin rampille: ramppi alkaa
-                            # uudelleen mitatusta paineesta, kuitenkin niin etta kaaren viimeinen 1 bar jaa jaljelle (V-3601, J20)
-                            ramp_base, ramp_t = min(p5, target - min(EU_ROUND_BAR, eb_drop)), t
                         ramp_s = utime.ticks_diff(t, ramp_t) / 1e6
-                        sp, ramp_v = _eb_ramp(ramp_base, ramp_r, target, ramp_s, eb_radius) if phase == 3 else \
+                        sp, ramp_v = _eb_ramp(ramp_base, ramp_r, target, ramp_s, eb_radius, EB_FOOT_S) if phase == 3 else \
                             _eu_ramp(ramp_base, ramp_r, target, ramp_s, EU_ROUND_S)
+                        if phase == 3 and ramp_v >= ramp_r:
+                            # G:n oppi nousun suoralta osalta: paineen muutos, keskipaine ja iskuosuus
+                            if g_n == 0: g_t0, g_p0 = t, p5
+                            g_n += 1; g_d += d; g_p += p5
+                            g_t1, g_p1 = t, p5
                         if not ramp_done and not coast_open and p5 >= target - EU_HOLD_TOL_BAR:
                             ramp_done = True
                             if stage_b and bh_w0 is not None:
@@ -1109,6 +1111,11 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
                                 hold_t = t
                                 if stage_b:
                                     phase = 4         # uuton pito jatkuu, kunnes keep_running() on epatosi
+                                    # Pidon D ja PI taman ajon noususta mitatusta G:sta, ei edellisen uuton tai alarajan (T81)
+                                    g = _eb_ramp_g(target / ff, g_n, g_d, g_p, g_p1 - g_p0, utime.ticks_diff(g_t1, g_t0))[0] * EB_G_HOLD_K
+                                    if g > 0.0:
+                                        kd_h = min(EU_KD, EU_KD_G_HOLD / g)
+                                        kp_n, ki_n = _eb_pi(g)
                                     ia.shift_to = EB_HOLD_SHIFT_US
                                 else:
                                     end_t = utime.ticks_add(t, hold_us)
@@ -1409,7 +1416,7 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
         await asyncio.sleep_ms(EU_PRINT_GAP_MS)
     # Uuton tarve pidon 2 s:sta loppuun kuten esiuutossa (iskuosuus), omille avaimilleen (eb_*): esiuuton arvot pysyvat.
     # eb_x = uuton tarve / saman ajon esiuuton tarve (vain, jos esiuutto oppi tassa ajossa): seuraavan ajon ff:n kerroin.
-    # tau = (tavoite / tarve - p_katkaisu) / nousunopeus kuten EU_END tau_obs; G katkaisusta.
+    # tau ja G nousun suoralta osalta (g_*).
     u_mean = dh_s / dh_n if dh_n else 0.0
     l_n = (ia.strokes - l_s0) + (ia.removed - l_r0) if l_s0 is not None else 0
     need, tau_obs = 0.0, 0.0
@@ -1417,10 +1424,8 @@ async def pre_infusion_phased(brew_data, utime, asyncio, pump_ratio_calculator, 
         need = (ia.strokes - l_s0) / l_n
         brew_data.eb_ff = min(1.0, max(0.05, need))
         if pre_ok: brew_data.eb_x = brew_data.eb_ff / brew_data.learned_ff_pre
-        if g_cut > 0.0: brew_data.eb_g = g_cut
-        if rate_cut is not None and rate_cut >= EU_RATE_MIN:
-            tau_obs = (target / brew_data.eb_ff - p_cut) / rate_cut
-            brew_data.eb_tau = min(EB_TAU_MAX, max(EB_TAU_MIN, tau_obs))
+        g, tau_obs = _eb_ramp_g(target / brew_data.eb_ff, g_n, g_d, g_p, g_p1 - g_p0, utime.ticks_diff(g_t1, g_t0))
+        if g > 0.0: brew_data.eb_g, brew_data.eb_tau = g, tau_obs
         brew_data.set_setting_changed()
     brew_data.eb_coast_s = coast_c
     mean = h_s / h_n if h_n else 0.0
@@ -1486,11 +1491,38 @@ def _eb_arc(radius, rise, r):
     return radius, radius * h
 
 
-def _eb_ramp(base, r, target, s, radius):
+def _eb_pi(g):
+    """Uuton P ja integraalin kerroin G:n mukaan: suurella G:lla puolet."""
+    pi = 1.0 - 0.5 * min(1.0, max(0.0, (g - EB_PI_G0) / (EB_PI_G1 - EB_PI_G0)))
+    return EB_KP * pi, EB_KI_X * pi
+
+
+def _eb_ramp_g(k, n, d_sum, p_sum, dp, us):
+    """(G, tau) uuton nousun suoralta osalta, (0, 0) jos jaksoja on liian vahan tai nousu on hidas. G d = nousu + p / tau ja
+    G tau = k = tavoite / tarve. d_sum ja p_sum = n jakson iskuosuuksien ja paineiden summat, dp = nousu (bar) ajassa us."""
+    rate = dp * 1e6 / max(1, us) if n >= EB_G_MIN_N else 0.0
+    if rate < EU_RATE_MIN: return 0.0, 0.0
+    tau = min(EB_TAU_MAX, max(EB_TAU_MIN, (k * d_sum - p_sum) / n / rate))
+    return k / tau, tau
+
+
+def _eb_foot(rise, r):
+    """Alkujalan korkeus bareina: nopeus kasvaa 0 -> r bar/s ajassa EB_FOOT_S (lyhyt nousu lyhentaa jalan), kuten _BrewRamp."""
+    return min(EB_FOOT_S * r / 2.0, max(0.0, rise))
+
+
+def _eb_ramp(base, r, target, s, radius, foot=0.0):
     """Uuton asetusarvo ja sen nousunopeus, kun rampin alusta (paine base) on s sekuntia: suora r bar/s ja sen paassa
-    ympyran kaari, joka sivuaa suoraa ja pitoa (T65). Kaaren sisalta alkava ramppi jatkaa samaa kaarta."""
+    ympyran kaari, joka sivuaa suoraa ja pitoa (T65). Kaaren sisalta alkava ramppi jatkaa samaa kaarta. foot > 0:
+    alussa apin jalka, jossa nopeus kasvaa 0 -> r."""
     left = target - base
     if left <= 0.0: return target, 0.0
+    if foot > 0.0:
+        h = _eb_foot(left, r)
+        fs = 2.0 * h / r
+        if s < fs: return base + r * s * s / (2.0 * fs), r * s / fs
+        base, left, s = base + h, left - h, s - fs
+        if left <= 0.0: return target, 0.0
     drop = _eb_arc(radius, radius, r)[1]
     if left > drop:
         s1 = (left - drop) / r

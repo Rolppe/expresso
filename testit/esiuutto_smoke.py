@@ -12,7 +12,8 @@ Tarkistaa: vaiheet oikeassa jarjestyksessa, yliampuma ja pidon hajonta, tauot 20
 iskuun), myohastymisvahti pysahdyksilla, jalkinousun oppiminen, pysaytys ja huuhtelu (paine ei
 nouse -> pumppu ei katko).
 
-    python3 testit/esiuutto_smoke.py       RESULT: <n> failed
+    python3 testit/esiuutto_smoke.py       kaikki osat rinnakkain, RESULT: <n> failed
+    python3 testit/esiuutto_smoke.py 4     vain osa 4 (OSAT: 1 = tapaukset 1-15, 2 = 16-22, 3 = 23, 4 = 24-25)
 """
 import asyncio
 import io
@@ -21,8 +22,10 @@ import multiprocessing
 import os
 import random
 import re
+import subprocess
 import sys
 import types
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -147,6 +150,7 @@ class Plant:
         self.ripple = RIPPLE_AMP if ripple is None else ripple
         # pulse: vareily on iskun paineaalto, joka alkaa iskun paineaskeleesta (_pulse); False = sini johtavalla puolijaksolla
         self.pulse = False
+        self.air_until = 0                       # siihen asti iskut tyontavat ilmaa eivatka nosta painetta (tapaus 25)
         # c0: 8 barin malli (EXPRESSO-UUTTO-8BAR, testit/uutto8_sovitus.py). Jousto C(p) = c0 + 1/(1 + p)^2 (vakio + kaasu/
         # p_abs^2), kappa = C(p) / C(2,5): isku = delta / kappa ja vuodon aikavakio = tau x kappa, eli delta ja tau ovat
         # 2,5 barin arvot ja pidon tarve p / (50 delta tau) (jousto supistuu pois). c0 = None: vanha malli ennallaan.
@@ -224,7 +228,7 @@ class Plant:
             self._apply(t_zc)
             if self.k % 2 == 1 and self.eff:        # aktiivinen puolijakso paattyi johtavana
                 if self.t_first is None: self.t_first = t_zc
-                if t_zc - self.t_first >= self.fill_us:
+                if t_zc - self.t_first >= self.fill_us and t_zc >= self.air_until:
                     self.pending.append((t_zc + self.lag, self.delta))
                 self.strokes += 1
                 self.stroke_times.append(t_zc)
@@ -622,6 +626,37 @@ def brew24(a):
     return txt, brew_metrics(bd, txt, stamps, 1)
 
 
+def brew25(a):
+    """Tapauksen 25 uutto omassa prosessissa: sama siemen ilman ilmaa ja ilman kanssa (air_us). Ilma paastaa paineen 1 bariin
+    40 ms ennen uuton alkua. Palauttaa (wait_ms, p, base, suurin ja pienin ero kayraan, rms, suurin paine kayran alusta)."""
+    st, seed, noisy, air_us = a
+
+    def brew(at):
+        bd = brew_bd(st, seed, noisy)
+        bd.temperature_sensor, bd.eu_c1x = C1Exec(), 1
+        get, pl, t_brew = bd.get_brew_round_time, bd.plant, []
+        adv = pl.advance
+
+        def brew_start():
+            t_brew.append(U.us)
+            return get()
+
+        def advance(now):
+            adv(now)
+            if at and now >= at and not pl.air_until: pl.p, pl.air_until = 1.0, at + air_us
+
+        bd.get_brew_round_time, pl.advance = brew_start, advance
+        return bd, run_brew(bd, 16.0, bim=1, seed=seed)[0], t_brew[0]
+
+    bd, txt, tb = brew(0)
+    if air_us: bd, txt, tb = brew(tb - 40000)
+    wait, p, base = (num(txt, 'EB_CURVE', k) for k in ('wait_ms', 'p', 'base'))
+    tc, rad, pr = tb + wait * 1000, num(txt, 'EB_START', 'rad'), p100(bd.plant.probe)
+    err = [v - F._eb_ramp(base, F.EB_RAMP_BAR_PER_S, 8.0, (t - tc) / 1e6, rad, F.EB_FOOT_S)[0]
+           for t, v in pr if tc <= t <= tc + 2500000]
+    return wait, p, base, max(err), min(err), math.sqrt(sum(e * e for e in err) / len(err)), max(v for t, v in pr if t > tc)
+
+
 def p100(probe):
     """Plant.probe (1 ms) -> 100 ms liukuva keskiarvo 10 ms valein: [(us, bar)]."""
     import bisect
@@ -713,13 +748,13 @@ def settings_roundtrip():
     return ok
 
 
-def main():
-    failed = []
+def c1x_vals(txt):
+    ln = [l for l in txt.splitlines() if l.startswith('EU_C1X n=')]
+    return dict(kv.split('=') for kv in ln[0].split()[1:]) if ln else {}
 
-    def check(name, cond, extra=''):
-        print('%s %s %s' % ('OK  ' if cond else 'FAIL', name, extra))
-        if not cond: failed.append(name)
 
+def osa1(check):
+    """Tapaukset 1-15: esiuutto."""
     # 1 perusajo 2,5 bar, pito 5 s
     bd = BrewData(phi_us=7300.0)
     out = run(bd)
@@ -1117,6 +1152,9 @@ def main():
         stat(check, '15 rampin loppu ajo %d: huippu jälkinousun jälkeen ≤ yksi isku (0,45 bar)' % r, [x['tail'] for x in rs],
              0.45, share=NOISE_SHARE)
 
+
+def osa2(check):
+    """Tapaukset 16-22: uutto 8 bar."""
     # ======================================================================================================================
     # 16-21 uutto 8 bar vaiheseurannalla (EXPRESSO-UUTTO-8BAR, TILAUS-K vaiheet 3-4, bim:1) ja vanha uuttosilmukka (bim:0).
     # Malli testit/uutto8_sovitus.py: jousto c0 + kaasu, vuoto ~ p^0,8 (M8). Tilat sovitettu laitteen ajoista: 25b (esiuutto-
@@ -1312,6 +1350,9 @@ def main():
     check('22 ilman ytimen 1 lukua bim:1 toistaa vian (ikä > %d ms)' % relayguard.HEATER_TEMP_STALE_MS,
           ages and max(ages) > relayguard.HEATER_TEMP_STALE_MS, 'max %s ms' % (max(ages) if ages else None))
 
+
+def osa3(check):
+    """Tapaus 23: esiuutto ytimen 1 jaksoilla."""
     # 23 ytimen 1 jaksot (c1x:1, EXPRESSO-C1-JAKSOT vaihe 3, TILAUS-O): sama silmukka, mutta naytteet ytimen 1 renkaasta ja
     # rele ytimen 1 jonosta (C1Exec virtuaaliajassa: ydin 1 jatkaa ytimen 0 keruun ja vuoron varauksen ajan). Vaatimukset
     # (paketit/C1-JAKSOT.md, Testit): miss = 0, late = 0, nayte joka jaksossa, hold_sd <= vanha polku + siemenhajonta;
@@ -1320,10 +1361,6 @@ def main():
         b = BrewData(**kw)
         b.temperature_sensor, b.eu_c1x = C1Exec(), 1
         return b
-
-    def c1x_vals(txt):
-        ln = [l for l in txt.splitlines() if l.startswith('EU_C1X n=')]
-        return dict(kv.split('=') for kv in ln[0].split()[1:]) if ln else {}
 
     bd = c1x_bd(phi_us=7300.0)
     out = run(bd)
@@ -1444,6 +1481,9 @@ def main():
     check('23 c1x ilman ydintä 1: EU_C1X fail, vanha polku loppuun', 'EU_C1X fail reason=noc1' in out and
           field(out, 'EU_START', 'c1x') == '0' and field(out, 'EU_END', 'reason') == 'done')
 
+
+def osa4(check):
+    """Tapaukset 24-25: uutto ytimen 1 jaksoilla."""
     # 24 uutto ytimen 1 jaksoilla (c1x:1 + bim:1, EXPRESSO-C1-JAKSOT vaihe 4, TILAUS-O): tapausten 16, 17, 19 ja 22 versiot.
     # Vaatimukset: miss = late = 0 ja nalka 0 koko ajossa; siirtyman ja pidon suureet tapauksen 16/17 rajoilla ja enintaan
     # vanhan polun (c1x:0, bim:1, tapaus 16/17) keskiarvo + siemenhajonta; lammittimen lukeman ika <= 1 s.
@@ -1600,10 +1640,6 @@ def main():
     for i, name in ((0, '0,3 → 0,6'), (1, '0,6 → 0,2')):
         xs = [r[0][i][0] for r in r24]
         stat(check, '24 c1x kuristimen kääntö %s: kaistalle 8 ± 0,3 ≤ 1,0 s' % name, xs, 1.0, share=NOISE_SHARE, fmt='%.2f')
-        # Vertailu vanhaan vain tulosteena (kayttajan paatos 20.10.2026): c1x:n hajonta siemenittain 0,45-1,12 s, ja ka
-        # vaihteli muunnelmien valilla 0,61-0,67 s vs vanha 0,60 +- 0,03; ehdoton 1,0 s:n raja tarkistetaan yllä
-        mo, so = mean_sd([r[i][0] for r in r17[1]])
-        print('     kääntö %s kaistalle: c1x %.2f s, vanha (c1x:0) %.2f ± %.2f s' % (name, sum(xs) / len(xs), mo, so))
         stat(check, '24 c1x kuristimen kääntö %s: ei lukkiutumista (ka 1,5–3 s käännöstä 8 ± 0,15)' % name,
              [r[0][i][1] for r in r24], 0.15, lo=-0.15, share=NOISE_SHARE)
 
@@ -1671,9 +1707,54 @@ def main():
           len(ages) > 10 and None not in ages and max(ages) <= 1000 and not ts.run and C1X[0] is None and 'EB_C1X' in txt
           and bd.pump.v == 0, 'n %d, max %s ms' % (len(ages), max(ages) if ages and None not in ages else ages[:3]))
 
-    print('RESULT: %d failed' % len(failed))
-    return 1 if failed else 0
+    # 25 uuton kayran alku (T81): sailion ilma siirtaa kayran alkua, ei muuta kayraa. Rajat mitattu 31.12.2026: ilmatta 0 ms,
+    # ilman kanssa odotus = ilma + 199-399 ms, ero kayraan +0,42 / -1,32 bar, rms 0,62, suurin paine 8,46 bar.
+    js = [(st, s, n, air) for st in ('25b', '26b') for s, n in ((160, False), (161, True), (162, True))
+          for air in (0, 100000, 400000, 800000)]
+    with multiprocessing.get_context('fork').Pool(min(8, os.cpu_count() or 1)) as pool: r25 = list(zip(js, pool.map(brew25, js)))
+    bad = [(j, r) for j, r in r25 if not (r[0] <= 20 if not j[3] else 150 <= r[0] - j[3] / 1000 <= 450)]
+    check('25 käyrän alku siirtyy ilman verran: 0 ms ilmatta, muuten ilma + 150-450 ms', not bad, str(bad))
+    bad = [(j, r) for j, r in r25 if not (r[2] == 2.5 and r[1] >= r[2] - F.EB_START_BAR - 0.005)]
+    check('25 käyrä alkaa esiuuton tavoitteesta, 1. isku enintään 0,2 bar sen alla', not bad, str(bad))
+    bad = [(j, r) for j, r in r25 if not (r[3] <= 0.6 and r[4] >= -1.5 and r[5] <= 0.75 and r[6] <= 8.6)]
+    check('25 paine seuraa käyrää: ero ≤ +0,6 / ≥ −1,5 bar, rms ≤ 0,75 bar, suurin ≤ 8,6 bar', not bad,
+          str(bad) if bad else 'ero %+.2f / %+.2f, rms %.2f, max %.2f' % (
+              max(r[3] for _, r in r25), min(r[4] for _, r in r25), max(r[5] for _, r in r25), max(r[6] for _, r in r25)))
+
+
+OSAT = {'1': osa1, '2': osa2, '3': osa3, '4': osa4}
+
+
+def aja_osa(nimi):
+    failed = []
+
+    def check(name, cond, extra=''):
+        print('%s %s %s' % ('OK  ' if cond else 'FAIL', name, extra))
+        if not cond: failed.append(name)
+
+    OSAT[nimi](check)
+    print('RESULT osa %s: %d failed' % (nimi, len(failed)))
+    return len(failed)
+
+
+def main(osat):
+    """Ilman argumentteja kaikki osat rinnakkain omissa prosesseissaan, tulosteet osien jarjestyksessa; muuten nimetyt osat."""
+    if osat:
+        n = sum([aja_osa(o) for o in osat])
+        return 1 if n else 0
+    ps = {o: subprocess.Popen([sys.executable, os.path.abspath(__file__), o], stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, text=True) for o in OSAT}
+    with ThreadPoolExecutor(len(ps)) as ex:
+        outs = dict(zip(ps, ex.map(lambda q: q.communicate()[0], ps.values())))
+    for o in ps: print(outs[o], end='')
+    # Kaatunut osa (poikkeus) ei tulosta RESULT-rivia: se lasketaan yhdeksi viaksi
+    n = 0
+    for o, q in ps.items():
+        r = re.search(r'^RESULT osa %s: (\d+) failed$' % o, outs[o], re.M)
+        n += int(r.group(1)) if r else 1
+    print('RESULT: %d failed' % n)
+    return 1 if n else 0
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

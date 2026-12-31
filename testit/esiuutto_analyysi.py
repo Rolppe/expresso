@@ -65,7 +65,7 @@ def parse(path):
         if hold_t is None:
             hold_t = next((t for t, p, _ in rows if p >= target - 0.1), None)
     kv = {}
-    for key in ('EU_CUT', 'EU_COAST', 'EU_END', 'TS_END', 'PI_END', 'EB_START', 'EB_CUT', 'EB_COAST', 'EB_HOLD', 'EB_END'):
+    for key in ('EU_CUT', 'EU_COAST', 'EU_END', 'TS_END', 'PI_END', 'EB_START', 'EB_CURVE', 'EB_CUT', 'EB_COAST', 'EB_HOLD', 'EB_END'):
         l = next((x for x in lines if x.startswith(key + ' ') or x.startswith(key + '2 ')), '')
         kv[key] = dict(re.findall(r'(\w+)=(\S+)', l))
         # EU_END/EB_END on jaettu kolmeen riviin (<= 255 merkkia): kentat kaikilta
@@ -157,11 +157,16 @@ def show(r):
                 b['t_hold'], b['over'], b['drop'], b['m25']))
             if 'hold_mean' in b:
                 print('   pito %.1f s (1 s:n jälkeen): keskiarvo %.3f bar, sd %.3f bar' % (b['hold_s'], b['hold_mean'], b['hold_sd']))
-        e, c = kv.get('EB_END') or {}, kv.get('EB_CUT') or {}
+        e, c, cu = kv.get('EB_END') or {}, kv.get('EB_CUT') or {}, kv.get('EB_CURVE') or {}
+        if cu:
+            print('   EB: käyrä alkoi p=%s (alku %s bar), odotus %s ms, g=%s ff=%s' % (
+                cu.get('p'), cu.get('base'), cu.get('wait_ms'), cu.get('g'), cu.get('ff')))
+        elif c:   # lokit ennen T81:tä
+            print('   EB: katkaisu p=%s rate=%s g=%s ff=%s tau=%s' % (
+                c.get('p'), c.get('rate'), c.get('g'), c.get('ff'), c.get('tau')))
         if e:
-            print('   EB: katkaisu p=%s rate=%s g=%s ff=%s tau=%s; ylitys (p5) %s, iskut %s, poistot %s, 10/20 ms %s/%s, '
-                  'late %s, miss %s' % (c.get('p'), c.get('rate'), c.get('g'), c.get('ff'), c.get('tau'), e.get('over'),
-                                        e.get('strokes'), e.get('rm'), e.get('sk10'), e.get('sk20'), e.get('late'), e.get('miss')))
+            print('   EB: ylitys (p5) %s, iskut %s, poistot %s, 10/20 ms %s/%s, late %s, miss %s' % (
+                e.get('over'), e.get('strokes'), e.get('rm'), e.get('sk10'), e.get('sk20'), e.get('late'), e.get('miss')))
             print('   EB: kello ikkunoita %s, opettaneita %s, sd %s us; opittu eb_ff %s eb_x %s eb_g %s eb_tau %s coast_s %s' % (
                 e.get('windows'), e.get('learned'), e.get('sd_us'), e.get('eb_ff'), e.get('eb_x'), e.get('eb_g'),
                 e.get('eb_tau'), e.get('coast_s')))
