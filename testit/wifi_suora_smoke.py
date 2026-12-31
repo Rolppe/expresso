@@ -197,6 +197,9 @@ for i, c in enumerate(('stby:30', 'stbt:90', 'pit:5', 'srt:4', 'pip:2.5', 'bp:9'
     send(c, 30 + i)
 ok_all = acks()
 check('every app command allowed', len(ok_all) == 13 and all(x['r'] in ('ok', 'updated') for x in ok_all), ok_all)
+# The app's Heating switch: denied over Wi-Fi until 31.12.2026, so the switch sprang back
+HEAT = [W.allowed(c) for c in ('heat:on', 'heat:off', 'heat:', 'heat:x')]
+check('heat:on and heat:off allowed, nothing else with that prefix', HEAT == [True, True, False, False], HEAT)
 # Descaling: only the two exact commands (the pump still waits for the brew switch, descale.py)
 SOCK.take()
 for i, c in enumerate(('descale', 'descale:rinse', 'descale:x', 'descalex')):
